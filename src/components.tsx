@@ -1,9 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { api, errorText, type Assessment, type FileReport, type Indicator, type RiskLevel } from "./api";
-import { bytes, dateTime, fileTypeLabel, host, levelLabel, signatureLabel } from "./format";
+import { bytes, clock, dateTime, fileTypeLabel, host, levelCode, levelLabel, signatureLabel, splitPath } from "./format";
 
-// ---- Toasts ------------------------------------------------------------------
+// ---- Toasts: rendered as stderr-style log lines -------------------------------
 
 type Tone = "info" | "success" | "error" | RiskLevel;
 interface Toast {
@@ -11,7 +11,15 @@ interface Toast {
   title: string;
   body?: string;
   tone: Tone;
+  at: number;
 }
+
+const toneCode: Record<Tone, string> = {
+  info: "INFO",
+  success: "DONE",
+  error: "ERR",
+  ...levelCode,
+};
 
 const ToastCtx = createContext<(title: string, body?: string, tone?: Tone) => void>(() => {});
 export const useToast = () => useContext(ToastCtx);
@@ -19,19 +27,29 @@ export const useToast = () => useContext(ToastCtx);
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const next = useRef(1);
-  const push = useCallback((title: string, body?: string, tone: Tone = "info") => {
-    const id = next.current++;
-    setToasts((t) => [...t.slice(-3), { id, title, body, tone }]);
-    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), tone === "error" ? 9000 : 6000);
-  }, []);
+  const dismiss = useCallback((id: number) => setToasts((t) => t.filter((x) => x.id !== id)), []);
+  const push = useCallback(
+    (title: string, body?: string, tone: Tone = "info") => {
+      const id = next.current++;
+      setToasts((t) => [...t.slice(-3), { id, title, body, tone, at: Date.now() / 1000 }]);
+      setTimeout(() => dismiss(id), tone === "error" || tone === "critical" || tone === "high" ? 10000 : 6000);
+    },
+    [dismiss],
+  );
   return (
     <ToastCtx.Provider value={push}>
       {children}
       <div className="toasts" role="status" aria-live="polite">
         {toasts.map((t) => (
-          <div key={t.id} className={`toast tone-${t.tone}`}>
-            <strong>{t.title}</strong>
-            {t.body && <span>{t.body}</span>}
+          <div key={t.id} className={`toast tone-${t.tone}`} onClick={() => dismiss(t.id)}>
+            <span className="toast-meta">
+              <time>{clock(t.at)}</time>
+              <span className="toast-code">{toneCode[t.tone]}</span>
+            </span>
+            <span className="toast-body">
+              <strong>{t.title}</strong>
+              {t.body && <span>{t.body}</span>}
+            </span>
           </div>
         ))}
       </div>
@@ -65,20 +83,61 @@ export function useAsync<T>(fn: () => Promise<T>, deps: unknown[] = []) {
 
 // ---- Primitives ----------------------------------------------------------
 
+/** Class for a table row so high-risk rows carry a colored edge. */
+export const rowClass = (level: RiskLevel) => `lv-row lv-row-${level}`;
+
+/** Fixed-width risk tag: code, five-cell meter, score. */
 export function RiskBadge({ level, score }: { level: RiskLevel; score?: number }) {
+  const cells = level === "trusted" || score === undefined ? 0 : Math.min(5, Math.ceil(score / 20));
+  const title = score !== undefined && level !== "trusted" ? `${levelLabel[level]} · score ${score}/100` : levelLabel[level];
   return (
-    <span className={`badge level-${level}`} title={score !== undefined ? `Risk score ${score}/100` : undefined}>
-      <span className="dot" />
-      {levelLabel[level]}
+    <span className={`rtag lv-${level}`} title={title} aria-label={title}>
+      <span className="rtag-code">{levelCode[level]}</span>
+      {score !== undefined && level !== "trusted" && (
+        <>
+          <span className="rtag-meter" aria-hidden>
+            {[0, 1, 2, 3, 4].map((i) => (
+              <i key={i} className={i < cells ? "on" : ""} />
+            ))}
+          </span>
+          <span className="rtag-score">{score}</span>
+        </>
+      )}
     </span>
   );
 }
 
-export function Spinner({ label }: { label?: string }) {
+const FRAMES = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏";
+
+/** Braille spinner glyph, the terminal's universal "working" signal. */
+export function Braille() {
+  const [i, setI] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => setI((n) => (n + 1) % FRAMES.length), 80);
+    return () => clearInterval(t);
+  }, []);
   return (
-    <div className="spinner-wrap">
-      <span className="spinner" aria-hidden />
-      {label && <span>{label}</span>}
+    <span className="braille" aria-hidden>
+      {FRAMES[i]}
+    </span>
+  );
+}
+
+/** Loading state: a spinner line followed by skeleton rows shaped like output. */
+export function Spinner({ label, rows = 6 }: { label?: string; rows?: number }) {
+  return (
+    <div className="loading" role="status">
+      <div className="loading-line">
+        <Braille />
+        <span>{label ?? "working…"}</span>
+      </div>
+      {rows > 0 && (
+        <div className="skeleton" aria-hidden>
+          {Array.from({ length: rows }, (_, i) => (
+            <i key={i} style={{ width: `${92 - ((i * 37) % 45)}%` }} />
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -86,6 +145,7 @@ export function Spinner({ label }: { label?: string }) {
 export function Empty({ title, children }: { title: string; children?: ReactNode }) {
   return (
     <div className="empty">
+      <span className="empty-rule">no output</span>
       <strong>{title}</strong>
       {children && <p>{children}</p>}
     </div>
@@ -94,29 +154,97 @@ export function Empty({ title, children }: { title: string; children?: ReactNode
 
 export function ErrorBox({ error, onRetry }: { error: string; onRetry?: () => void }) {
   return (
-    <div className="error-box">
-      <span>{error}</span>
+    <div className="error-box" role="alert">
+      <span className="error-code">ERR</span>
+      <span className="error-text">{error}</span>
       {onRetry && (
-        <button className="btn ghost small" onClick={onRetry}>
-          Retry
+        <button className="btn small" onClick={onRetry}>
+          retry
         </button>
       )}
     </div>
   );
 }
 
-export function PageHeader({ title, subtitle, actions }: { title: string; subtitle?: ReactNode; actions?: ReactNode }) {
+/**
+ * Page header: the command that "produced" the page, then a large title.
+ * `path` is the pseudo working directory shown in the prompt.
+ */
+export function PageHeader({
+  title,
+  path,
+  cmd,
+  subtitle,
+  actions,
+}: {
+  /** Omit when the page leads with its own headline (Overview). */
+  title?: string;
+  path: string;
+  cmd: string;
+  subtitle?: ReactNode;
+  actions?: ReactNode;
+}) {
   return (
     <header className="page-header">
-      <div>
-        <h1>{title}</h1>
-        {subtitle && <p className="subtitle">{subtitle}</p>}
+      <div className="prompt-line" aria-hidden>
+        <span className="ps-user">orvex</span>
+        <span className="ps-sep">:</span>
+        <span className="ps-path">{path}</span>
+        <span className="ps-sep">$</span> <span className="ps-cmd">{cmd}</span>
+        <span className="caret" />
       </div>
-      {actions && <div className="header-actions">{actions}</div>}
+      {(title || subtitle || actions) && (
+        <div className="head-row">
+          <div className="head-text">
+            {title && <h1>{title}</h1>}
+            {subtitle && <p className="subtitle">{subtitle}</p>}
+          </div>
+          {actions && <div className="header-actions">{actions}</div>}
+        </div>
+      )}
     </header>
   );
 }
 
+/** A bordered pane with its title set into the top rule, as in a TUI. */
+export function Pane({
+  title,
+  aux,
+  className,
+  children,
+}: {
+  title: string;
+  aux?: ReactNode;
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <section className={`pane ${className ?? ""}`}>
+      <header className="pane-head">
+        <span className="pane-title">{title}</span>
+        {aux && <span className="pane-aux">{aux}</span>}
+      </header>
+      <div className="pane-body">{children}</div>
+    </section>
+  );
+}
+
+/** A file path with the folder dimmed and the file name emphasized. */
+export function PathText({ value, className }: { value: string; className?: string }) {
+  const [dir, name] = splitPath(value);
+  return (
+    <code className={`path ${className ?? ""}`} title={value}>
+      <span className="path-dir">{dir}</span>
+      <span className="path-name">{name}</span>
+    </code>
+  );
+}
+
+export function Kbd({ children }: { children: ReactNode }) {
+  return <kbd className="kbd">{children}</kbd>;
+}
+
+/** Filter tabs, written as command-line flags. */
 export function Segmented<T extends string>({
   value,
   options,
@@ -127,15 +255,16 @@ export function Segmented<T extends string>({
   onChange: (v: T) => void;
 }) {
   return (
-    <div className="segmented" role="tablist">
+    <div className="flags" role="tablist">
       {options.map((o) => (
         <button
           key={o.value}
           role="tab"
           aria-selected={o.value === value}
-          className={o.value === value ? "active" : ""}
+          className={`flag ${o.value === value ? "active" : ""}`}
           onClick={() => onChange(o.value)}
         >
+          <span className="flag-dash">--</span>
           {o.label}
           {o.count !== undefined && <span className="count">{o.count}</span>}
         </button>
@@ -144,20 +273,46 @@ export function Segmented<T extends string>({
   );
 }
 
+/** Search field styled as a vim-style `/` filter. Press `/` anywhere to focus it. */
 export function SearchBox({ value, onChange, placeholder }: { value: string; onChange: (v: string) => void; placeholder: string }) {
   return (
-    <input
-      className="search"
-      type="search"
-      value={value}
-      placeholder={placeholder}
-      onChange={(e) => onChange(e.target.value)}
-      spellCheck={false}
-    />
+    <label className="search">
+      <span className="search-prefix" aria-hidden>
+        /
+      </span>
+      <input
+        type="search"
+        value={value}
+        placeholder={placeholder}
+        aria-label={placeholder}
+        onChange={(e) => onChange(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            onChange("");
+            e.currentTarget.blur();
+          }
+        }}
+        spellCheck={false}
+      />
+      {!value && <Kbd>/</Kbd>}
+    </label>
   );
 }
 
-export function Drawer({ open, onClose, children }: { open: boolean; onClose: () => void; children: ReactNode }) {
+/** Checkbox drawn as a terminal [x] box. */
+export function CheckFlag({ checked, onChange, children }: { checked: boolean; onChange: (v: boolean) => void; children: ReactNode }) {
+  return (
+    <label className="check">
+      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+      <span className="check-box" aria-hidden>
+        {checked ? "x" : " "}
+      </span>
+      {children}
+    </label>
+  );
+}
+
+export function Drawer({ open, onClose, title, children }: { open: boolean; onClose: () => void; title?: string; children: ReactNode }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     if (open) window.addEventListener("keydown", onKey);
@@ -166,11 +321,14 @@ export function Drawer({ open, onClose, children }: { open: boolean; onClose: ()
   if (!open) return null;
   return (
     <div className="drawer-backdrop" onMouseDown={onClose}>
-      <aside className="drawer" onMouseDown={(e) => e.stopPropagation()}>
-        <button className="drawer-close" onClick={onClose} aria-label="Close">
-          ×
-        </button>
-        {children}
+      <aside className="drawer" role="dialog" aria-modal="true" onMouseDown={(e) => e.stopPropagation()}>
+        <header className="drawer-bar">
+          <span className="drawer-title">{title ?? "detail"}</span>
+          <button className="drawer-close" onClick={onClose} aria-label="Close">
+            <Kbd>esc</Kbd> close
+          </button>
+        </header>
+        <div className="drawer-body">{children}</div>
       </aside>
     </div>
   );
@@ -192,18 +350,24 @@ function IndicatorRow({ ind }: { ind: Indicator }) {
 }
 
 export function AssessmentView({ a }: { a: Assessment }) {
+  const trusted = a.level === "trusted";
   return (
-    <section className="assessment">
-      <div className={`verdict level-${a.level}`}>
+    <section className={`assessment lv-${a.level}`}>
+      <div className="verdict">
         <div className="verdict-score">
-          <span>{a.level === "trusted" ? "✓" : a.score}</span>
-          <small>{a.level === "trusted" ? "trusted" : "/ 100"}</small>
+          <span className="verdict-num">{trusted ? "✓" : a.score}</span>
+          <small>{trusted ? "on your trust list" : "/ 100 risk"}</small>
         </div>
-        <div>
-          <RiskBadge level={a.level} />
+        <div className="verdict-text">
+          <span className="verdict-level">{levelLabel[a.level]}</span>
           <p>{a.summary}</p>
         </div>
       </div>
+      {!trusted && (
+        <div className="gauge" aria-hidden>
+          <span className="gauge-fill" style={{ width: `${Math.max(a.score, 1)}%` }} />
+        </div>
+      )}
       {a.indicators.length > 0 ? (
         <ul className="indicators">
           {a.indicators.map((i, n) => (
@@ -219,7 +383,7 @@ export function AssessmentView({ a }: { a: Assessment }) {
 
 // ---- File details & actions -----------------------------------------------
 
-function Field({ label, children }: { label: string; children: ReactNode }) {
+export function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="field">
       <dt>{label}</dt>
@@ -235,7 +399,7 @@ export function FileActions({ report, onChanged }: { report: FileReport; onChang
     setBusy(true);
     try {
       await fn();
-      toast(ok, undefined, "success");
+      toast(ok, report.file_name, "success");
       onChanged?.();
     } catch (e) {
       toast("Action failed", errorText(e), "error");
@@ -257,35 +421,35 @@ export function FileActions({ report, onChanged }: { report: FileReport; onChang
     <div className="actions">
       {report.exists && (
         <button className="btn danger" disabled={busy} onClick={quarantine}>
-          Quarantine
+          quarantine
         </button>
       )}
       {report.sha256 && !trusted && (
         <button
-          className="btn ghost"
+          className="btn"
           disabled={busy}
           onClick={() => act(() => api.setTrust(report.sha256!, "trusted", report.path), "Marked as trusted")}
         >
-          Trust this file
+          trust this file
         </button>
       )}
       {report.sha256 && trusted && (
-        <button className="btn ghost" disabled={busy} onClick={() => act(() => api.removeTrust(report.sha256!), "Trust removed")}>
-          Remove trust
+        <button className="btn" disabled={busy} onClick={() => act(() => api.removeTrust(report.sha256!), "Trust removed")}>
+          remove trust
         </button>
       )}
       {report.sha256 && (
         <button
-          className="btn ghost"
+          className="btn"
           disabled={busy}
           onClick={() => act(() => api.setTrust(report.sha256!, "blocked", report.path), "Added to block list")}
         >
-          Block
+          block
         </button>
       )}
       {report.exists && (
-        <button className="btn ghost" onClick={() => api.reveal(report.path).catch((e) => toast("Couldn't open folder", errorText(e), "error"))}>
-          Show in folder
+        <button className="btn link" onClick={() => api.reveal(report.path).catch((e) => toast("Couldn't open folder", errorText(e), "error"))}>
+          show in folder
         </button>
       )}
     </div>
@@ -295,45 +459,47 @@ export function FileActions({ report, onChanged }: { report: FileReport; onChang
 export function FileDetails({ report, onChanged, hideAssessment }: { report: FileReport; onChanged?: () => void; hideAssessment?: boolean }) {
   const sig = report.signature;
   const origin = report.origin;
+  const fromNet = origin?.zone_id === 3 || origin?.zone_id === 4;
+  const src = host(origin?.host_url ?? origin?.referrer_url);
   return (
     <div className="file-details">
       <div className="file-title">
         <h2 title={report.path}>{report.file_name || report.path}</h2>
-        <code className="path">{report.path}</code>
+        <PathText value={report.path} />
       </div>
       {!hideAssessment && <AssessmentView a={report.assessment} />}
       <FileActions report={report} onChanged={onChanged} />
       <dl className="fields">
-        <Field label="Type">{fileTypeLabel[report.file_type]}</Field>
-        <Field label="Size">{report.exists ? bytes(report.size) : "File missing"}</Field>
-        <Field label="Signature">
+        <Field label="type">{fileTypeLabel[report.file_type]}</Field>
+        <Field label="size">{report.exists ? bytes(report.size) : <span className="t-high">file missing</span>}</Field>
+        <Field label="signature">
           <span className={`sig sig-${sig.status}`}>{signatureLabel[sig.status]}</span>
           {sig.signer && <> · {sig.signer}</>}
           <div className="muted small">{sig.detail}</div>
         </Field>
-        <Field label="Origin">
-          {origin?.zone_id === 3 || origin?.zone_id === 4 ? (
+        <Field label="origin">
+          {fromNet ? (
             <>
-              Downloaded from the internet
-              {host(origin.host_url ?? origin.referrer_url) && <> · {host(origin.host_url ?? origin.referrer_url)}</>}
-              {origin.host_url && <div className="muted small break">{origin.host_url}</div>}
+              <span className="t-medium">downloaded from the internet</span>
+              {src && <> · {src}</>}
+              {origin?.host_url && <div className="muted small break">{origin.host_url}</div>}
             </>
           ) : origin ? (
-            `Zone ${origin.zone_id ?? "?"}`
+            `zone ${origin.zone_id ?? "?"}`
           ) : (
-            <span className="muted">No download mark</span>
+            <span className="muted">no download mark</span>
           )}
         </Field>
-        <Field label="Modified">{dateTime(report.modified)}</Field>
-        <Field label="Created">{dateTime(report.created)}</Field>
+        <Field label="modified">{dateTime(report.modified)}</Field>
+        <Field label="created">{dateTime(report.created)}</Field>
         {report.sha256 && (
-          <Field label="SHA-256">
+          <Field label="sha-256">
             <code className="hash">{report.sha256}</code>
           </Field>
         )}
-        {report.entropy !== null && <Field label="Entropy">{report.entropy.toFixed(2)} bits/byte</Field>}
+        {report.entropy !== null && <Field label="entropy">{report.entropy.toFixed(2)} bits/byte</Field>}
         {report.pe && (
-          <Field label="Binary">
+          <Field label="binary">
             {report.pe.is_64bit ? "64-bit" : "32-bit"} {report.pe.is_dll ? "DLL" : "program"}
             {report.pe.is_dotnet && " · .NET"}
             {report.pe.compile_timestamp && <> · built {dateTime(report.pe.compile_timestamp)}</>}

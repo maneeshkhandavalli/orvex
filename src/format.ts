@@ -1,4 +1,40 @@
-import type { FileType, RiskLevel, SignatureStatus, StartupSource } from "./api";
+import type { EventKind, FileType, RiskLevel, SignatureStatus, StartupSource } from "./api";
+
+/** Fixed-width codes for the risk tags. "No indicators" is NIL, never "safe". */
+export const levelCode: Record<RiskLevel, string> = {
+  trusted: "TRST",
+  clean: "NIL",
+  low: "LOW",
+  medium: "SUSP",
+  high: "HIGH",
+  critical: "CRIT",
+};
+
+export const kindLabel: Record<EventKind, string> = {
+  scan: "scan",
+  detection: "detect",
+  download: "download",
+  startup_change: "persist",
+  process: "process",
+  action: "action",
+  system: "system",
+};
+
+/** 24-hour wall clock, e.g. 14:02:09. */
+export function clock(unix: number): string {
+  return new Date(unix * 1000).toLocaleTimeString(undefined, {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  });
+}
+
+/** Split a Windows or POSIX path into its folder (with trailing separator) and file name. */
+export function splitPath(p: string): [string, string] {
+  const i = Math.max(p.lastIndexOf("\\"), p.lastIndexOf("/"));
+  return i < 0 ? ["", p] : [p.slice(0, i + 1), p.slice(i + 1)];
+}
 
 export const levelLabel: Record<RiskLevel, string> = {
   trusted: "Trusted",

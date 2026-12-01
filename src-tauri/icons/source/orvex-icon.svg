@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- Orvex app icon: an "O" followed by a terminal block cursor, as if
+       typed at a prompt, on an ink tile. Same composition as Logo in
+       src/icons.tsx. Rendered to PNG by render-icon.ps1. -->
+  <rect x="40" y="40" width="944" height="944" rx="208" fill="#0e1115" stroke="#2e3843" stroke-width="8"/>
+  <circle cx="445" cy="512" r="200" fill="none" stroke="#dcd8cc" stroke-width="72"/>
+  <rect x="705" y="598" width="110" height="150" fill="#84c3ac"/>
+</svg>
