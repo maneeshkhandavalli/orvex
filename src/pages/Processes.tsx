@@ -3,16 +3,20 @@ import { ask } from "@tauri-apps/plugin-dialog";
 import { api, errorText, type FileReport, type ProcessView } from "../api";
 import {
   AssessmentView,
+  CheckFlag,
   Drawer,
+  Field,
   Empty,
   ErrorBox,
   FileDetails,
   PageHeader,
+  PathText,
   RiskBadge,
   SearchBox,
   Segmented,
   Spinner,
   useAsync,
+  rowClass,
   useToast,
 } from "../components";
 import { bytes, levelOrder, signatureLabel } from "../format";
@@ -73,16 +77,17 @@ export default function Processes() {
   return (
     <div className="page">
       <PageHeader
-        title="Running processes"
+        title="processes"
+        path="~/proc"
+        cmd={auto ? "ps --assess --watch 5s" : "ps --assess"}
         subtitle={`${data.length} processes · ${flagged.length} suspicious or worse`}
         actions={
           <>
-            <label className="check">
-              <input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} />
-              Auto-refresh
-            </label>
-            <button className="btn ghost" onClick={list.reload} disabled={list.loading}>
-              Refresh
+            <CheckFlag checked={auto} onChange={setAuto}>
+              auto-refresh
+            </CheckFlag>
+            <button className="btn" onClick={list.reload} disabled={list.loading}>
+              refresh
             </button>
           </>
         }
@@ -92,15 +97,15 @@ export default function Processes() {
           value={filter}
           onChange={setFilter}
           options={[
-            { value: "all", label: "All", count: data.length },
-            { value: "flagged", label: "Suspicious", count: flagged.length },
+            { value: "all", label: "all", count: data.length },
+            { value: "flagged", label: "suspicious", count: flagged.length },
           ]}
         />
-        <SearchBox value={q} onChange={setQ} placeholder="Search name, PID, path or publisher" />
+        <SearchBox value={q} onChange={setQ} placeholder="filter name, PID, path or publisher" />
       </div>
 
       {list.loading && !list.data ? (
-        <Spinner label="Checking running programs (the first check takes a few seconds)…" />
+        <Spinner label="checking running programs (the first check takes a few seconds)…" />
       ) : list.error ? (
         <ErrorBox error={list.error} onRetry={list.reload} />
       ) : shown.length === 0 ? (
@@ -109,63 +114,60 @@ export default function Processes() {
         <table className="table clickable">
           <thead>
             <tr>
-              <th style={{ width: 150 }}>Risk</th>
-              <th>Name</th>
-              <th style={{ width: 80 }}>PID</th>
-              <th style={{ width: 190 }}>Publisher</th>
-              <th style={{ width: 95 }}>Memory</th>
-              <th>Path</th>
+              <th style={{ width: 150 }}>risk</th>
+              <th>name</th>
+              <th className="num" style={{ width: 80 }}>pid</th>
+              <th style={{ width: 190 }}>publisher</th>
+              <th className="num" style={{ width: 95 }}>memory</th>
+              <th>path</th>
             </tr>
           </thead>
           <tbody>
             {shown.map((p) => (
-              <tr key={p.pid} onClick={() => setSelected(p)}>
+              <tr
+                key={p.pid}
+                tabIndex={0}
+                className={rowClass(p.assessment.level)}
+                onClick={() => setSelected(p)}
+                onKeyDown={(k) => k.key === "Enter" && setSelected(p)}
+              >
                 <td>
                   <RiskBadge level={p.assessment.level} score={p.assessment.score} />
                 </td>
                 <td className="strong">{p.name}</td>
-                <td className="mono">{p.pid}</td>
+                <td className="num">{p.pid}</td>
                 <td>{p.signer ?? (p.signature ? signatureLabel[p.signature] : <span className="muted">protected</span>)}</td>
-                <td>{bytes(p.memory_bytes)}</td>
-                <td className="path-cell">
-                  <code className="path small">{p.exe ?? "—"}</code>
-                </td>
+                <td className="num">{bytes(p.memory_bytes)}</td>
+                <td className="path-cell">{p.exe ? <PathText value={p.exe} className="small" /> : <span className="muted">—</span>}</td>
               </tr>
             ))}
           </tbody>
         </table>
       )}
 
-      <Drawer open={!!selected} onClose={() => setSelected(null)}>
+      <Drawer open={!!selected} onClose={() => setSelected(null)} title="process">
         {selected && (
           <div className="detail">
-            <span className="kicker">Process · PID {selected.pid}</span>
+            <span className="kicker">process · pid {selected.pid}</span>
             <h2>{selected.name}</h2>
             <AssessmentView a={selected.assessment} />
             <div className="actions">
               <button className="btn danger" onClick={() => terminate(selected)}>
-                Terminate
+                terminate
               </button>
             </div>
             <dl className="fields">
-              <div className="field">
-                <dt>Command line</dt>
-                <dd>
-                  <code className="path">{selected.command_line || "—"}</code>
-                </dd>
-              </div>
-              <div className="field">
-                <dt>Parent PID</dt>
-                <dd className="mono">{selected.parent_pid ?? "—"}</dd>
-              </div>
-              <div className="field">
-                <dt>Started</dt>
-                <dd>{selected.start_time ? new Date(selected.start_time * 1000).toLocaleString() : "—"}</dd>
-              </div>
+              <Field label="command">
+                <code className="path">{selected.command_line || "—"}</code>
+              </Field>
+              <Field label="parent pid">
+                <span className="num">{selected.parent_pid ?? "—"}</span>
+              </Field>
+              <Field label="started">{selected.start_time ? new Date(selected.start_time * 1000).toLocaleString() : "—"}</Field>
             </dl>
             {file && (
               <>
-                <h3 className="section-title">Program file</h3>
+                <h3 className="section-title">program file</h3>
                 <FileDetails report={file} hideAssessment onChanged={list.reload} />
               </>
             )}

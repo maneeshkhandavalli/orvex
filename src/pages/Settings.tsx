@@ -1,5 +1,6 @@
+import type { ReactNode } from "react";
 import { api, errorText, type Settings as S, type SettingsView } from "../api";
-import { ErrorBox, PageHeader, Spinner, useAsync, useToast } from "../components";
+import { ErrorBox, PageHeader, Pane, PathText, Spinner, useAsync, useToast } from "../components";
 
 const toggles: { key: keyof S; title: string; body: string }[] = [
   {
@@ -30,15 +31,30 @@ const toggles: { key: keyof S; title: string; body: string }[] = [
   },
 ];
 
+/** On/off switch drawn as a two-state terminal selector. */
 function Toggle({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label: string }) {
   return (
     <button role="switch" aria-checked={checked} aria-label={label} className={`switch ${checked ? "on" : ""}`} onClick={() => onChange(!checked)}>
-      <span />
+      <span className="switch-on">on</span>
+      <span className="switch-off">off</span>
     </button>
   );
 }
 
-export default function Settings() {
+function Setting({ name, title, body, children }: { name: string; title: string; body: string; children: ReactNode }) {
+  return (
+    <div className="setting">
+      <code className="setting-key">{name}</code>
+      <div className="setting-text">
+        <strong>{title}</strong>
+        <p>{body}</p>
+      </div>
+      {children}
+    </div>
+  );
+}
+
+export default function Settings({ onSaved }: { onSaved?: () => void }) {
   const toast = useToast();
   const s = useAsync(api.settings);
 
@@ -46,46 +62,43 @@ export default function Settings() {
     const { launch_at_login: _l, data_dir: _d, ...settings } = next;
     try {
       s.setData(await api.updateSettings(settings, launchAtLogin));
+      onSaved?.();
     } catch (e) {
       toast("Couldn't save settings", errorText(e), "error");
       s.reload();
     }
   };
 
-  if (s.loading && !s.data) return <Spinner />;
+  if (s.loading && !s.data) return <Spinner rows={7} />;
   if (s.error || !s.data) return <ErrorBox error={s.error ?? "Unavailable"} onRetry={s.reload} />;
   const data = s.data;
 
   return (
     <div className="page narrow">
-      <PageHeader title="Settings" subtitle="Everything Orvex does runs locally. No data leaves this device." />
-      <section className="card settings">
-        <div className="setting">
-          <div>
-            <strong>Start Orvex when I sign in</strong>
-            <p>Runs quietly in the tray and performs the startup security check on every boot.</p>
-          </div>
-          <Toggle label="Start at sign-in" checked={data.launch_at_login} onChange={(v) => save({ ...data, launch_at_login: v }, v)} />
+      <PageHeader title="settings" path="~/config" cmd="config edit" subtitle="Everything Orvex does runs locally. No data leaves this device." />
+      <Pane title="orvex.conf">
+        <div className="settings">
+          <Setting
+            name="launch_at_login"
+            title="Start Orvex when I sign in"
+            body="Runs quietly in the tray and performs the startup security check on every boot."
+          >
+            <Toggle label="Start at sign-in" checked={data.launch_at_login} onChange={(v) => save({ ...data, launch_at_login: v }, v)} />
+          </Setting>
+          {toggles.map((t) => (
+            <Setting key={t.key} name={t.key} title={t.title} body={t.body}>
+              <Toggle label={t.title} checked={data[t.key]} onChange={(v) => save({ ...data, [t.key]: v })} />
+            </Setting>
+          ))}
         </div>
-        {toggles.map((t) => (
-          <div className="setting" key={t.key}>
-            <div>
-              <strong>{t.title}</strong>
-              <p>{t.body}</p>
-            </div>
-            <Toggle label={t.title} checked={data[t.key]} onChange={(v) => save({ ...data, [t.key]: v })} />
-          </div>
-        ))}
-      </section>
+      </Pane>
 
-      <section className="card">
-        <h3>Data</h3>
+      <Pane title="data" className="spaced">
         <p className="muted small">History, quarantine and your trust list are stored here:</p>
-        <code className="path">{data.data_dir}</code>
-      </section>
+        <PathText value={data.data_dir} />
+      </Pane>
 
-      <section className="card">
-        <h3>What Orvex can and can't do</h3>
+      <Pane title="what orvex can and can't do" className="spaced">
         <ul className="plain">
           <li>
             Orvex inspects files statically (signatures, origin, structure, names and command lines) and never runs them.
@@ -101,7 +114,7 @@ export default function Settings() {
           <li>Orvex complements Windows Security (Microsoft Defender). Keep Defender enabled.</li>
           <li>No check can prove a program is safe. "No indicators" means nothing suspicious was found.</li>
         </ul>
-      </section>
+      </Pane>
     </div>
   );
 }

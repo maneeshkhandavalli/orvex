@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { api } from "../api";
-import { Empty, ErrorBox, PageHeader, RiskBadge, SearchBox, Segmented, Spinner, useAsync } from "../components";
+import { Empty, ErrorBox, PageHeader, RiskBadge, SearchBox, Segmented, Spinner, rowClass, useAsync } from "../components";
 import { levelOrder } from "../format";
 
 type Filter = "established" | "listening" | "all";
@@ -15,6 +15,11 @@ function isLocal(addr: string) {
     addr.startsWith("fe80:")
   );
 }
+
+const stateClass: Record<string, string> = {
+  ESTABLISHED: "st-est",
+  LISTEN: "st-listen",
+};
 
 export default function Network() {
   const list = useAsync(api.connections);
@@ -45,11 +50,13 @@ export default function Network() {
   return (
     <div className="page">
       <PageHeader
-        title="Network connections"
+        title="network"
+        path="~/net"
+        cmd={`netstat --tcp --owner${filter === "all" ? "" : filter === "listening" ? " --listening" : " --established"}`}
         subtitle="Which programs are talking to the network right now. Risk reflects the program making the connection."
         actions={
-          <button className="btn ghost" onClick={list.reload} disabled={list.loading}>
-            Refresh
+          <button className="btn" onClick={list.reload} disabled={list.loading}>
+            refresh
           </button>
         }
       />
@@ -58,15 +65,15 @@ export default function Network() {
           value={filter}
           onChange={setFilter}
           options={[
-            { value: "established", label: "Active", count: count("ESTABLISHED") },
-            { value: "listening", label: "Listening", count: count("LISTEN") },
-            { value: "all", label: "All", count: data.length },
+            { value: "established", label: "active", count: count("ESTABLISHED") },
+            { value: "listening", label: "listening", count: count("LISTEN") },
+            { value: "all", label: "all", count: data.length },
           ]}
         />
-        <SearchBox value={q} onChange={setQ} placeholder="Search program, address, port or PID" />
+        <SearchBox value={q} onChange={setQ} placeholder="filter program, address, port or PID" />
       </div>
       {list.loading && !list.data ? (
-        <Spinner label="Reading connection table…" />
+        <Spinner label="reading the TCP connection table…" />
       ) : list.error ? (
         <ErrorBox error={list.error} onRetry={list.reload} />
       ) : shown.length === 0 ? (
@@ -75,38 +82,45 @@ export default function Network() {
         <table className="table">
           <thead>
             <tr>
-              <th style={{ width: 150 }}>Risk</th>
-              <th>Program</th>
-              <th style={{ width: 80 }}>PID</th>
-              <th style={{ width: 220 }}>Remote</th>
-              <th style={{ width: 185 }}>Local</th>
-              <th style={{ width: 120 }}>State</th>
+              <th style={{ width: 150 }}>risk</th>
+              <th>program</th>
+              <th className="num" style={{ width: 80 }}>pid</th>
+              <th style={{ width: 240 }}>remote</th>
+              <th style={{ width: 200 }}>local</th>
+              <th style={{ width: 150 }}>state</th>
             </tr>
           </thead>
           <tbody>
             {shown.map((c, i) => (
-              <tr key={`${c.protocol}-${c.local_address}-${c.local_port}-${c.remote_address}-${c.remote_port}-${i}`}>
+              <tr
+                key={`${c.protocol}-${c.local_address}-${c.local_port}-${c.remote_address}-${c.remote_port}-${i}`}
+                className={rowClass(c.assessment.level)}
+              >
                 <td>
                   <RiskBadge level={c.assessment.level} score={c.assessment.score} />
                 </td>
                 <td className="strong" title={c.exe ?? undefined}>
                   {c.process_name ?? <span className="muted">unknown</span>}
                 </td>
-                <td className="mono">{c.pid}</td>
-                <td className="mono">
+                <td className="num">{c.pid}</td>
+                <td className="addr">
                   {c.state === "LISTEN" ? (
                     <span className="muted">—</span>
                   ) : (
                     <>
-                      {c.remote_address}:{c.remote_port}
+                      {c.remote_address}
+                      <span className="port">:{c.remote_port}</span>
                       {isLocal(c.remote_address) && <span className="tag">local</span>}
                     </>
                   )}
                 </td>
-                <td className="mono">
-                  {c.local_address}:{c.local_port}
+                <td className="addr">
+                  {c.local_address}
+                  <span className="port">:{c.local_port}</span>
                 </td>
-                <td>{c.state.toLowerCase().replace(/_/g, " ")}</td>
+                <td>
+                  <span className={`conn-state ${stateClass[c.state] ?? ""}`}>{c.state.toLowerCase().replace(/_/g, " ")}</span>
+                </td>
               </tr>
             ))}
           </tbody>

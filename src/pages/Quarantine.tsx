@@ -1,6 +1,6 @@
 import { ask } from "@tauri-apps/plugin-dialog";
 import { api, errorText } from "../api";
-import { Empty, ErrorBox, PageHeader, Spinner, useAsync, useToast } from "../components";
+import { Empty, ErrorBox, PageHeader, Pane, PathText, RiskBadge, Spinner, useAsync, useToast } from "../components";
 import { bytes, dateTime } from "../format";
 
 export default function Quarantine() {
@@ -52,11 +52,13 @@ export default function Quarantine() {
   return (
     <div className="page">
       <PageHeader
-        title="Quarantine"
+        title="quarantine"
+        path="~/quarantine"
+        cmd="quarantine ls && rules ls"
         subtitle="Files Orvex has isolated. They are stored in a form that can't run, and you can restore or delete them."
       />
       {items.loading && !items.data ? (
-        <Spinner />
+        <Spinner rows={3} />
       ) : items.error ? (
         <ErrorBox error={items.error} onRetry={items.reload} />
       ) : !items.data || items.data.length === 0 ? (
@@ -65,10 +67,10 @@ export default function Quarantine() {
         <table className="table">
           <thead>
             <tr>
-              <th>Original location</th>
-              <th style={{ width: 260 }}>Reason</th>
-              <th style={{ width: 85 }}>Size</th>
-              <th style={{ width: 170 }}>Quarantined</th>
+              <th>original location</th>
+              <th style={{ width: 260 }}>reason</th>
+              <th className="num" style={{ width: 85 }}>size</th>
+              <th style={{ width: 170 }}>quarantined</th>
               <th style={{ width: 170 }} />
             </tr>
           </thead>
@@ -76,18 +78,18 @@ export default function Quarantine() {
             {items.data.map((i) => (
               <tr key={i.id}>
                 <td className="path-cell">
-                  <code className="path small">{i.original_path}</code>
+                  <PathText value={i.original_path} className="small" />
                   <div className="hash small muted">{i.sha256}</div>
                 </td>
                 <td className="reason">{i.reason}</td>
-                <td>{bytes(i.size)}</td>
+                <td className="num">{bytes(i.size)}</td>
                 <td>{dateTime(i.timestamp)}</td>
                 <td className="right nowrap">
-                  <button className="btn ghost small" onClick={() => restore(i.id, i.original_path)}>
-                    Restore
+                  <button className="btn small" onClick={() => restore(i.id, i.original_path)}>
+                    restore
                   </button>
                   <button className="btn danger small" onClick={() => remove(i.id)}>
-                    Delete
+                    delete
                   </button>
                 </td>
               </tr>
@@ -96,46 +98,50 @@ export default function Quarantine() {
         </table>
       )}
 
-      <h3 className="section-title">Your trust &amp; block list</h3>
-      <p className="muted small">
-        Rules match the exact file contents (SHA-256), so a modified copy of a trusted program will be checked again.
-      </p>
-      {rules.data && rules.data.length > 0 ? (
-        <table className="table">
-          <thead>
-            <tr>
-              <th style={{ width: 130 }}>Decision</th>
-              <th>File</th>
-              <th style={{ width: 170 }}>Added</th>
-              <th style={{ width: 110 }} />
-            </tr>
-          </thead>
-          <tbody>
-            {rules.data.map((r) => (
-              <tr key={r.sha256}>
-                <td>
-                  <span className={`badge level-${r.decision === "trusted" ? "trusted" : "critical"}`}>
-                    <span className="dot" />
-                    {r.decision === "trusted" ? "Trusted" : "Blocked"}
-                  </span>
-                </td>
-                <td className="path-cell">
-                  <code className="path small">{r.path_hint}</code>
-                  <div className="hash small muted">{r.sha256}</div>
-                </td>
-                <td>{dateTime(r.timestamp)}</td>
-                <td className="right">
-                  <button className="btn ghost small" onClick={() => removeRule(r.sha256)}>
-                    Remove
-                  </button>
-                </td>
+      <Pane title="trust & block list" aux={rules.data ? `${rules.data.length} rules` : undefined} className="spaced">
+        <p className="muted small">
+          Rules match the exact file contents (SHA-256), so a modified copy of a trusted program will be checked again.
+        </p>
+        {rules.data && rules.data.length > 0 ? (
+          <table className="table">
+            <thead>
+              <tr>
+                <th style={{ width: 130 }}>decision</th>
+                <th>file</th>
+                <th style={{ width: 170 }}>added</th>
+                <th style={{ width: 110 }} />
               </tr>
-            ))}
-          </tbody>
-        </table>
-      ) : (
-        <p className="muted">No rules yet.</p>
-      )}
+            </thead>
+            <tbody>
+              {rules.data.map((r) => (
+                <tr key={r.sha256}>
+                  <td>
+                    {r.decision === "trusted" ? (
+                      <RiskBadge level="trusted" />
+                    ) : (
+                      <span className="rtag lv-critical" title="Blocked">
+                        <span className="rtag-code">BLKD</span>
+                      </span>
+                    )}
+                  </td>
+                  <td className="path-cell">
+                    <PathText value={r.path_hint} className="small" />
+                    <div className="hash small muted">{r.sha256}</div>
+                  </td>
+                  <td>{dateTime(r.timestamp)}</td>
+                  <td className="right">
+                    <button className="btn small" onClick={() => removeRule(r.sha256)}>
+                      remove
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ) : (
+          <p className="muted">No rules yet.</p>
+        )}
+      </Pane>
     </div>
   );
 }
