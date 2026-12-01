@@ -6,6 +6,79 @@ Orvex exists because of a real incident: a cracked application quietly got admin
 
 > Orvex is early-stage software. It complements Windows Security (Microsoft Defender) and does not replace it. Keep Defender on.
 
+## Download
+
+**[⬇ Download Orvex from GitHub Releases](https://github.com/maneeshkhandavalli/orvex/releases)**
+
+| | |
+| --- | --- |
+| **Channel** | Alpha pre-release (0.x). Expect rough edges and false positives. |
+| **Windows** | Windows 11, 64-bit. Windows 10 64-bit is expected to work but is untested. |
+| **Architecture** | x64 only. ARM64 is not supported yet. |
+| **Also needs** | Microsoft Edge WebView2. It's preinstalled on Windows 11, and the installer downloads it if missing. |
+| **Signing** | **Unsigned.** Windows SmartScreen will warn that the publisher is unknown. See [Verify your download](#verify-your-download). |
+
+> [!IMPORTANT]
+> Orvex **complements Microsoft Defender; it does not replace it.** Keep Windows Security turned on. Orvex can't block a program before it starts (see [Limitations](#limitations-honest-list)).
+
+Each release has three files: two installers (pick one) and `SHA256SUMS.txt`.
+
+| Installer | Installs for | Admin rights | Location | Choose it if |
+| --- | --- | --- | --- | --- |
+| `Orvex_<version>_x64-setup.exe` (NSIS) | you | not needed | `%LOCALAPPDATA%\Orvex` | You're installing on your own PC. **Recommended.** |
+| `Orvex_<version>_x64_en-US.msi` | all users | required | `C:\Program Files\Orvex` | You manage a shared PC or deploy with tools that expect MSI. |
+
+Install only one. Installing both gives you two separate copies.
+
+## Install
+
+1. Download one installer and `SHA256SUMS.txt` from the [Releases page](https://github.com/maneeshkhandavalli/orvex/releases). Releases are marked **Pre-release** while Orvex is in alpha.
+2. [Verify the download](#verify-your-download) before running it.
+3. Run the installer:
+   - **NSIS (`-setup.exe`):** double-click and follow the steps. No admin prompt.
+   - **MSI (`.msi`):** double-click and approve the administrator prompt. For silent deployment: `msiexec /i Orvex_<version>_x64_en-US.msi /qn`.
+4. If SmartScreen shows **"Windows protected your PC"**, that's expected for unsigned software. Once the checksum matches, choose **More info → Run anyway**. If the checksum doesn't match, delete the file and don't run it.
+5. Open Orvex from the Start menu. To have it start with Windows, turn on **Settings → Start Orvex when I sign in**.
+
+**Uninstall:** Windows **Settings → Apps → Installed apps → Orvex → Uninstall**. Your history, quarantine and trust list stay in `%LOCALAPPDATA%\io.github.maneeshkhandavalli.orvex`. Restore anything you need from quarantine first, then delete that folder to remove them.
+
+## Verify your download
+
+Releases are unsigned for now, so check the files before you run them. There are two independent checks; doing both is best.
+
+**1. Checksum: is this exactly the file that was published?** In PowerShell, in your Downloads folder:
+
+```powershell
+$file = "Orvex_0.1.0_x64-setup.exe"   # the installer you downloaded
+$expected = ((Select-String -Path .\SHA256SUMS.txt -SimpleMatch $file).Line -split '\s+')[0]
+$actual = (Get-FileHash $file -Algorithm SHA256).Hash.ToLower()
+if ($expected -and $actual -eq $expected) { "OK: checksum matches" } else { "MISMATCH: do not install" }
+```
+
+On Linux, macOS or WSL: `sha256sum -c SHA256SUMS.txt --ignore-missing`.
+
+**2. Build provenance: was it built by Orvex's release workflow?** With the [GitHub CLI](https://cli.github.com) installed and signed in (`gh auth login`):
+
+```powershell
+gh attestation verify .\Orvex_0.1.0_x64-setup.exe `
+  --repo maneeshkhandavalli/orvex `
+  --signer-workflow maneeshkhandavalli/orvex/.github/workflows/release.yml `
+  --source-ref refs/tags/v0.1.0
+```
+
+`Verification succeeded!` means the file was built on GitHub's hosted runners, by this repository's `release.yml`, from the `v0.1.0` tag. Change the file name and tag for other versions. Each release's notes include the exact commands. Attestations are also listed at [github.com/maneeshkhandavalli/orvex/attestations](https://github.com/maneeshkhandavalli/orvex/attestations).
+
+### Checksums vs provenance vs code signing
+
+| | SHA-256 checksum | Build provenance (attestation) | Authenticode code signing |
+| --- | --- | --- | --- |
+| **Answers** | Is my file identical to the published one? | Which repository, workflow and tag built this file? | Which publisher signed this file? |
+| **How** | A hash published next to the installers | A [SLSA](https://slsa.dev) provenance statement signed through [Sigstore](https://www.sigstore.dev) with a short-lived certificate tied to the GitHub Actions workflow, and logged publicly | A certificate from a certificate authority, embedded in the `.exe`/`.msi` |
+| **Checked by** | You (`Get-FileHash`) | You (`gh attestation verify`) | Windows, automatically (UAC, SmartScreen) |
+| **Protects against** | Corrupted or swapped downloads | Files built anywhere other than this repo's release pipeline, including a maintainer's PC | Unknown publishers; builds SmartScreen reputation over time |
+| **Limits** | Only as trustworthy as the page you got the hash from | Says *where* it was built, not that the code is free of bugs | Says *who* signed, not how it was built |
+| **Orvex today** | ✅ Every release | ✅ Every release | ❌ Not yet, so SmartScreen warns |
+
 ## What it does
 
 | Area | What Orvex checks |
@@ -76,9 +149,9 @@ The interface is built like a terminal session and can be driven entirely from t
 | `Tab`, `Enter` | Move through rows and open the detail pane |
 | `Esc` | Close the detail pane or palette |
 
-## Releases
+## Making a release (maintainers)
 
-Pushing a `v*` tag runs `.github/workflows/release.yml`. It builds the NSIS and MSI installers on Windows and attaches them, with `SHA256SUMS.txt`, to a **draft** GitHub release, which a maintainer reviews and publishes by hand. Release notes come from `docs/release-notes/<tag>.md`. The tag must match the version in `package.json` and `src-tauri/tauri.conf.json`.
+Pushing a `v*` tag runs `.github/workflows/release.yml`. It builds both installers, writes `SHA256SUMS.txt`, signs build-provenance attestations, and creates a **draft** GitHub release that a maintainer reviews and publishes by hand. The step-by-step checklist is in [docs/RELEASING.md](docs/RELEASING.md).
 
 ## Limitations (honest list)
 
