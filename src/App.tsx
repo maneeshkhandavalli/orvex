@@ -148,6 +148,9 @@ function Shell() {
   const [page, setPage] = useState<Page>("overview");
   const [scanning, setScanning] = useState(false);
   const [flagged, setFlagged] = useState(0);
+  // Items in the Overview's attention queue (startup findings + undismissed
+  // detections); null until the Overview has computed it once.
+  const [attention, setAttention] = useState<number | null>(null);
   const [monitors, setMonitors] = useState<MonitorStatus | null>(null);
   const [palette, setPalette] = useState(false);
   const [pendingScan, setPendingScan] = useState(false);
@@ -191,6 +194,11 @@ function Shell() {
     [refreshMonitors],
   );
 
+  const inspectFile = useCallback((path: string) => {
+    setInspectPath(path);
+    setPage("inspect");
+  }, []);
+
   const commands = useMemo<Command[]>(
     () => [
       {
@@ -208,10 +216,7 @@ function Shell() {
         hint: "Choose a file and check it without running it",
         run: async () => {
           const path = await open({ multiple: false, directory: false, title: "Choose a file to inspect" });
-          if (typeof path === "string") {
-            setInspectPath(path);
-            setPage("inspect");
-          }
+          if (typeof path === "string") inspectFile(path);
         },
       },
       ...NAV.map((n, i) => ({
@@ -222,7 +227,7 @@ function Shell() {
         run: () => go(n.id),
       })),
     ],
-    [go],
+    [go, inspectFile],
   );
 
   useEffect(() => {
@@ -263,7 +268,7 @@ function Shell() {
   const content = (() => {
     switch (page) {
       case "overview":
-        return <Overview go={go} scanning={scanning} />;
+        return <Overview go={go} scanning={scanning} onInspect={inspectFile} onAttention={setAttention} />;
       case "startup":
         return <Startup
             pendingScan={pendingScan}
@@ -289,7 +294,9 @@ function Shell() {
 
   const current = NAV.find((n) => n.id === page)!;
   const anyMonitor = !!monitors && (monitors.process_monitor || monitors.downloads_watch_active || monitors.startup_monitor);
-  const mode = scanning ? "scanning" : flagged > 0 ? "review" : anyMonitor ? "monitoring" : "idle";
+  // The queue includes flagged startup items, so the larger count is never stale-low.
+  const reviewCount = Math.max(attention ?? 0, flagged);
+  const mode = scanning ? "scanning" : reviewCount > 0 ? "review" : anyMonitor ? "monitoring" : "idle";
 
   return (
     <div className="app">
@@ -332,7 +339,7 @@ function Shell() {
       <footer className="statusline">
         <span className={`sl-mode mode-${mode}`}>
           {mode === "scanning" && <Braille />}
-          {mode === "review" ? `review ${flagged}` : mode}
+          {mode === "review" ? `review ${reviewCount}` : mode}
         </span>
         <span className="sl-path">{current.path}</span>
         <span className="sl-fill" />

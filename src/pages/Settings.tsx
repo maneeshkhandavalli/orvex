@@ -1,4 +1,5 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
+import { getTheme, setTheme, type Theme } from "../theme";
 import { api, errorText, type Settings as S, type SettingsView } from "../api";
 import { ErrorBox, PageHeader, Pane, PathText, Spinner, useAsync, useToast } from "../components";
 
@@ -38,6 +39,30 @@ function Toggle({ checked, onChange, label }: { checked: boolean; onChange: (v: 
       <span className="switch-on">on</span>
       <span className="switch-off">off</span>
     </button>
+  );
+}
+
+/** Theme choice, drawn like the on/off selectors: one segment per theme. */
+function ThemePicker() {
+  const [theme, set] = useState<Theme>(getTheme);
+  const pick = (t: Theme) => {
+    setTheme(t);
+    set(t);
+  };
+  return (
+    <div className="switch" role="radiogroup" aria-label="Theme">
+      {(["ink", "paper"] as const).map((t) => (
+        <button
+          key={t}
+          role="radio"
+          aria-checked={theme === t}
+          className={`switch-opt ${theme === t ? "picked" : ""}`}
+          onClick={() => pick(t)}
+        >
+          {t}
+        </button>
+      ))}
+    </div>
   );
 }
 
@@ -90,6 +115,18 @@ export default function Settings({ onSaved }: { onSaved?: () => void }) {
               <Toggle label={t.title} checked={data[t.key]} onChange={(v) => save({ ...data, [t.key]: v })} />
             </Setting>
           ))}
+        </div>
+      </Pane>
+
+      <Pane title="appearance" className="spaced">
+        <div className="settings">
+          <Setting
+            name="theme"
+            title="Theme"
+            body="Ink is the dark terminal. Paper is a light theme for bright rooms. Applies instantly on this device."
+          >
+            <ThemePicker />
+          </Setting>
         </div>
       </Pane>
 

@@ -1,7 +1,7 @@
-import { useEffect } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { api, type RiskLevel, type SecurityEvent } from "../api";
-import { ErrorBox, PageHeader, Pane, PathText, Spinner, useAsync } from "../components";
+import { api, type AssessedStartupEntry, type RiskLevel, type SecurityEvent } from "../api";
+import { ErrorBox, PageHeader, PathText, Spinner, useAsync } from "../components";
 import { clock, kindLabel, levelCode, levelLabel, relative } from "../format";
 import type { Page } from "../App";
 
@@ -24,171 +24,249 @@ export function EventRow({ e, relativeTime }: { e: SecurityEvent; relativeTime?:
   );
 }
 
-const LEVELS = ["critical", "high", "medium", "low", "clean"] as const satisfies readonly RiskLevel[];
+// ---- Attention queue ---------------------------------------------------------
+
+const WEEK = 7 * 86400;
+const DISMISSED_KEY = "orvex.dismissedEvents";
+const isSerious = (l: RiskLevel) => l === "high" || l === "critical";
+
+/** Dismissing hides a detection from the queue only; History keeps the record. */
+function loadDismissed(): Set<number> {
+  try {
+    return new Set(JSON.parse(localStorage.getItem(DISMISSED_KEY) ?? "[]") as number[]);
+  } catch {
+    return new Set();
+  }
+}
+function saveDismissed(ids: Set<number>) {
+  try {
+    // Keep the newest few hundred; older events have aged out of the 7-day window anyway.
+    localStorage.setItem(DISMISSED_KEY, JSON.stringify([...ids].slice(-300)));
+  } catch {
+    /* storage unavailable: dismissal lasts for this session */
+  }
+}
+
+interface QueueItem {
+  key: string;
+  level: RiskLevel;
+  title: string;
+  why: string;
+  path: string | null;
+  when: string;
+  action: { label: string; run: () => void };
+  dismiss?: () => void;
+}
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
-export default function Overview({ go, scanning }: { go: (p: Page) => void; scanning: boolean }) {
+export default function Overview({
+  go,
+  scanning,
+  onInspect,
+  onAttention,
+}: {
+  go: (p: Page) => void;
+  scanning: boolean;
+  onInspect: (path: string) => void;
+  /** Reports the queue size so the status line agrees with this page. */
+  onAttention?: (count: number) => void;
+}) {
   const { data, error, loading, reload } = useAsync(api.overview);
   const status = useAsync(api.monitorStatus);
+  const history = useAsync(() => api.history(500));
+  const [startupFlagged, setStartupFlagged] = useState<AssessedStartupEntry[]>([]);
+  const [dismissed, setDismissed] = useState(loadDismissed);
+
+  const flaggedCount = data?.last_scan ? data.last_scan.high + data.last_scan.critical : 0;
+
+  // Only ask for the startup entries when the last scan actually flagged some:
+  // that avoids triggering a scan just to open the overview.
+  useEffect(() => {
+    if (flaggedCount === 0) {
+      setStartupFlagged([]);
+      return;
+    }
+    api
+      .startupResults()
+      .then((r) => setStartupFlagged(r.entries.filter((e) => isSerious(e.assessment.level))))
+      .catch(() => setStartupFlagged([]));
+  }, [flaggedCount, data?.last_scan?.timestamp]);
+
+  const refresh = useCallback(() => {
+    reload();
+    history.reload();
+  }, [reload, history.reload]);
 
   useEffect(() => {
     const un = [
-      listen("orvex://scan-complete", () => reload()),
-      listen("orvex://alert", () => reload()),
-      listen("orvex://download", () => reload()),
+      listen("orvex://scan-complete", refresh),
+      listen("orvex://alert", refresh),
+      listen("orvex://download", refresh),
     ];
     return () => un.forEach((p) => p.then((f) => f()));
-  }, [reload]);
+  }, [refresh]);
+
+  const dismiss = useCallback((id: number) => {
+    setDismissed((prev) => {
+      const next = new Set(prev).add(id);
+      saveDismissed(next);
+      return next;
+    });
+  }, []);
+
+  const queue = useMemo<QueueItem[]>(() => {
+    const items: QueueItem[] = startupFlagged.map((e) => ({
+      key: `startup-${e.entry.id}`,
+      level: e.assessment.level,
+      title: e.entry.name,
+      why: e.assessment.summary,
+      path: e.entry.image_path,
+      when: "starts automatically",
+      action: { label: "review", run: () => go("startup") },
+    }));
+    const weekAgo = Date.now() / 1000 - WEEK;
+    for (const ev of history.data ?? []) {
+      if (ev.timestamp < weekAgo || !isSerious(ev.level) || dismissed.has(ev.id)) continue;
+      if (ev.kind === "scan" || ev.kind === "action" || ev.kind === "system") continue;
+      const path = ev.path;
+      const action =
+        ev.kind === "process"
+          ? { label: "processes", run: () => go("processes") }
+          : ev.kind === "startup_change"
+            ? { label: "startup", run: () => go("startup") }
+            : path
+              ? { label: "inspect", run: () => onInspect(path) }
+              : { label: "history", run: () => go("history") };
+      items.push({
+        key: `event-${ev.id}`,
+        level: ev.level,
+        title: ev.title,
+        why: ev.detail,
+        path,
+        when: relative(ev.timestamp),
+        action,
+        dismiss: () => dismiss(ev.id),
+      });
+    }
+    return items;
+  }, [startupFlagged, history.data, dismissed, go, onInspect, dismiss]);
+
+  useEffect(() => {
+    if (history.data) onAttention?.(queue.length);
+  }, [queue.length, history.data, onAttention]);
 
   if (loading && !data) return <Spinner label="reading local state…" />;
   if (error) return <ErrorBox error={error} onRetry={reload} />;
   if (!data) return null;
 
   const scan = data.last_scan;
-  const flagged = scan ? scan.high + scan.critical : 0;
-  const detections = data.detections_7d;
-  const attention = flagged > 0 || detections > 0;
   const monitors = status.data;
-  // Startup findings describe the latest scan; detections are high-risk events of
-  // any kind over the last week. They are different counts, so state them separately.
-  const headline = [
-    flagged > 0 && `${plural(flagged, "high-risk startup item")} to review`,
-    detections > 0 && `${plural(detections, "high-risk detection")} in the last 7 days`,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  const state = scanning ? "scanning" : !scan ? "no baseline" : queue.length > 0 ? "review" : "monitoring";
 
-  const state = scanning ? "scanning" : !scan ? "no baseline" : attention ? "review" : "monitoring";
-  const maxCount = scan ? Math.max(...LEVELS.map((l) => scan[l]), 1) : 1;
+  const facts = scan
+    ? [
+        `Last startup check ${relative(scan.timestamp)}`,
+        plural(scan.total, "item"),
+        `${scan.high + scan.critical} high-risk`,
+        scan.medium > 0 && `${scan.medium} suspicious`,
+        scan.low > 0 && `${scan.low} low-risk`,
+        data.quarantine_count > 0 && `${data.quarantine_count} in quarantine`,
+      ]
+        .filter(Boolean)
+        .join(" · ")
+    : "No startup check has run yet.";
 
-  const daemons = [
-    { name: "proc-watch", on: monitors?.process_monitor, what: "new processes · every 4 s" },
-    { name: "dl-watch", on: monitors?.downloads_watch_active, what: "Downloads folder · on arrival" },
-    { name: "persist-diff", on: monitors?.startup_monitor, what: "startup changes · every 90 s" },
-  ];
+  const headline = scanning
+    ? "Running the startup security check…"
+    : !scan
+      ? "Waiting for the first startup check."
+      : queue.length > 0
+        ? `${plural(queue.length, "item")} ${queue.length === 1 ? "needs" : "need"} your attention.`
+        : "Nothing needs your attention.";
 
   return (
-    <div className="page">
-      <PageHeader path="~" cmd="status --all" />
+    <div className="page overview">
+      <PageHeader path="~" cmd="status" />
 
-      <div className="ov-top">
-        <section className={`state state-${state.replace(" ", "-")}`} aria-live="polite">
-          <span className="state-kicker">system state</span>
-          <h1 className="state-word">
-            {state}
-            <span className="caret" aria-hidden />
-          </h1>
-          <h2 className="state-headline">
-            {scanning
-              ? "Running the startup security check…"
-              : !scan
-                ? "Waiting for the first startup check"
-                : attention
-                  ? headline
-                  : "No high-risk items found in recent checks"}
-          </h2>
-          <p className="state-note">
-            {scan
-              ? `Last startup check ${relative(scan.timestamp)}: ${scan.total} items checked in ${(scan.duration_ms / 1000).toFixed(1)} s.`
-              : "No startup check has run yet."}{" "}
-            Results reflect what Orvex could observe, not a guarantee that the system is free of threats.
-          </p>
+      <section className={`calm state-${state.replace(" ", "-")}`} aria-live="polite">
+        <h1 className="state-word">
+          {state}
+          <span className="caret" aria-hidden />
+        </h1>
+        <p className="state-headline">{headline}</p>
+        <p className="state-facts">{facts}</p>
+        <ul className="monitor-line" aria-label="Monitors">
+          <li className={monitors?.process_monitor ? "on" : "off"}>processes</li>
+          <li className={monitors?.downloads_watch_active ? "on" : "off"}>downloads</li>
+          <li className={monitors?.startup_monitor ? "on" : "off"}>startup changes</li>
+        </ul>
+        {queue.length === 0 && (
           <div className="actions">
             <button className="btn primary" onClick={() => go("startup")} disabled={scanning}>
-              {flagged > 0 ? "review startup items" : "open startup check"}
+              open startup check
             </button>
             <button className="btn" onClick={() => go("inspect")}>
               inspect a file
             </button>
           </div>
-        </section>
-
-        <Pane title="monitors" className="daemons">
-          <ul className="daemon-list">
-            {daemons.map((d) => (
-              <li key={d.name} className={d.on ? "on" : "off"}>
-                <span className="daemon-dot" aria-hidden />
-                <span className="daemon-name">{d.name}</span>
-                <span className="daemon-state">{d.on ? "running" : "stopped"}</span>
-                <span className="daemon-what">{d.what}</span>
-              </li>
-            ))}
-          </ul>
-          <button className="btn link small" onClick={() => go("settings")}>
-            configure monitors →
-          </button>
-        </Pane>
-      </div>
-
-      <section className="readouts" aria-label="Counts">
-        <button className={`readout ${flagged > 0 ? "hot" : ""}`} onClick={() => go("startup")}>
-          <span className="readout-label">high-risk startup</span>
-          <span className="readout-value">{scan ? flagged : "—"}</span>
-          <span className="readout-foot">{scan ? `${scan.medium} suspicious · ${scan.low} low` : "no scan yet"}</span>
-        </button>
-        <button className={`readout ${detections > 0 ? "hot" : ""}`} onClick={() => go("history")}>
-          <span className="readout-label">detections · 7 days</span>
-          <span className="readout-value">{detections}</span>
-          <span className="readout-foot">high-risk events of any kind</span>
-        </button>
-        <button className="readout" onClick={() => go("quarantine")}>
-          <span className="readout-label">quarantined</span>
-          <span className="readout-value">{data.quarantine_count}</span>
-          <span className="readout-foot">
-            {data.blocked_count} blocked · {data.trusted_count} trusted
-          </span>
-        </button>
-        <button className="readout" onClick={() => go("startup")}>
-          <span className="readout-label">disabled by you</span>
-          <span className="readout-value">{data.disabled_startup_count}</span>
-          <span className="readout-foot">startup items, restorable</span>
-        </button>
+        )}
       </section>
 
-      <div className="ov-bottom">
-        <Pane
-          title="tail -f history"
-          aux={
-            <button className="btn link small" onClick={() => go("history")}>
-              full log →
-            </button>
-          }
-        >
-          {data.recent_events.length === 0 ? (
-            <p className="muted">Nothing recorded yet.</p>
-          ) : (
-            <ul className="events compact">
-              {data.recent_events.map((e) => (
-                <EventRow key={e.id} e={e} relativeTime />
-              ))}
-            </ul>
-          )}
-        </Pane>
+      {queue.length > 0 && (
+        <section className="queue" aria-label="Needs attention">
+          <div className="queue-head">attention · {queue.length}</div>
+          {queue.map((q) => (
+            <article key={q.key} className={`queue-item lv-${q.level}`}>
+              <span className="queue-lvl" title={levelLabel[q.level]}>
+                {levelCode[q.level]}
+              </span>
+              <div>
+                <div className="queue-title">{q.title}</div>
+                {q.why && <div className="queue-why">{q.why}</div>}
+                <div className="queue-meta">
+                  {q.when}
+                  {q.path && (
+                    <>
+                      {" · "}
+                      <PathText value={q.path} />
+                    </>
+                  )}
+                </div>
+              </div>
+              <div className="queue-actions">
+                <button className="btn small" onClick={q.action.run}>
+                  {q.action.label}
+                </button>
+                {q.dismiss && (
+                  <button className="btn link small" onClick={q.dismiss} title="Hide from this list. History keeps the record.">
+                    dismiss
+                  </button>
+                )}
+              </div>
+            </article>
+          ))}
+        </section>
+      )}
 
-        <Pane title="startup risk" aux={scan ? `${scan.total} items` : undefined}>
-          {scan && scan.total > 0 ? (
-            <ul className="histogram">
-              {LEVELS.map((l) => (
-                <li key={l} className={`lv-${l}`}>
-                  <span className="hist-code" title={levelLabel[l]}>
-                    {levelCode[l]}
-                  </span>
-                  <span className="hist-track">
-                    <span
-                      className="hist-bar"
-                      style={{ width: scan[l] > 0 ? `max(3px, ${(scan[l] / maxCount) * 100}%)` : 0 }}
-                    />
-                  </span>
-                  <span className="hist-count">{scan[l]}</span>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="muted">Run a startup check to see the distribution.</p>
-          )}
-        </Pane>
-      </div>
+      <section className="recent" aria-label="Recent activity">
+        <div className="recent-head">
+          <span>recent</span>
+          <button className="btn link small" onClick={() => go("history")}>
+            full history →
+          </button>
+        </div>
+        {data.recent_events.length === 0 ? (
+          <p className="muted small">Nothing recorded yet.</p>
+        ) : (
+          <ul className="events compact">
+            {data.recent_events.slice(0, 4).map((e) => (
+              <EventRow key={e.id} e={e} />
+            ))}
+          </ul>
+        )}
+        <p className="footnote">Based on what Orvex can observe on this device. Not a guarantee that the system is free of threats.</p>
+      </section>
     </div>
   );
 }
