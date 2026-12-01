@@ -84,6 +84,12 @@ The start-at-sign-in test passed, so every manual test of v0.1.0 has now passed.
   - Click inside the page before sending keys so the WebView has focus.
   - `SendKeys` events have no `e.code`, which is why Alt+digit also checks `e.key`.
 
+## GitHub repository policy
+- **Actions:** only GitHub-owned actions are allowed (`allowed_actions: selected`, no verified/third-party actions), and **every action must be pinned to a full commit SHA**. Breaking either rule makes a run fail with `startup_failure` before any job starts. Install Rust with the runner's `rustup` and cache with `actions/cache`.
+- **"Protect main" ruleset:** no deletion or force-push, linear history, and changes only through a PR (squash or rebase merge, conversations resolved, 0 approvals, no bypass). Work on a branch and open a PR.
+- **CodeQL:** default setup (JS/TS + Rust) runs on PRs and weekly.
+- The GitHub CLI is installed at `C:\Program Files\GitHub CLI\gh.exe` and is not on Git Bash's PATH by default.
+
 ## Useful commands
 ```sh
 npm install
