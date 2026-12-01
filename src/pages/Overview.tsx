@@ -40,8 +40,18 @@ export default function Overview({ go, scanning }: { go: (p: Page) => void; scan
 
   const scan = data.last_scan;
   const flagged = scan ? scan.high + scan.critical : 0;
-  const attention = flagged > 0 || data.detections_7d > 0;
+  const detections = data.detections_7d;
+  const attention = flagged > 0 || detections > 0;
   const monitors = status.data;
+  const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+  // Startup findings describe the latest scan; detections are high-risk events of
+  // any kind over the last week. They are different counts, so state them separately.
+  const headline = [
+    flagged > 0 && `${plural(flagged, "high-risk startup item")} to review`,
+    detections > 0 && `${plural(detections, "high-risk detection")} in the last 7 days`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
   return (
     <div className="page">
@@ -56,7 +66,7 @@ export default function Overview({ go, scanning }: { go: (p: Page) => void; scan
               : !scan
                 ? "Waiting for the first startup check"
                 : attention
-                ? `${flagged || data.detections_7d} item${(flagged || data.detections_7d) === 1 ? "" : "s"} flagged for review`
+                ? headline
                 : "No high-risk items found in recent checks"}
           </h2>
           <p>
