@@ -1,0 +1,24 @@
+[workspace]
+members = ["src-tauri", "crates/orvex-core"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+repository = "https://github.com/maneeshkhandavalli/orvex"
+license = "Apache-2.0"
+
+# Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true
+
+# Hashing and entropy are the hot paths; keep them fast even in dev builds.
+[profile.dev.package.sha2]
+opt-level = 3
+
+[profile.dev.package.orvex-core]
+opt-level = 2
