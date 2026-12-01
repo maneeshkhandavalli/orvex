@@ -155,7 +155,7 @@ impl Engine {
             }
         };
         visit(&dir);
-        files.sort_by(|a, b| b.0.cmp(&a.0));
+        files.sort_by_key(|f| std::cmp::Reverse(f.0));
         files.truncate(limit);
         files
             .into_iter()
@@ -238,7 +238,7 @@ impl Engine {
             .into_iter()
             .map(|e| self.assess_entry(e))
             .collect();
-        entries.sort_by(|a, b| b.assessment.score.cmp(&a.assessment.score));
+        entries.sort_by_key(|e| std::cmp::Reverse(e.assessment.score));
 
         let count = |l: RiskLevel| entries.iter().filter(|e| e.assessment.level == l).count();
         let summary = StartupScanSummary {

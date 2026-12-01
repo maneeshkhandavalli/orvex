@@ -1,0 +1,83 @@
+name: Release
+
+# Pushing a tag such as v0.1.0 builds the Windows installers and attaches them,
+# with SHA-256 checksums, to a DRAFT release. Nothing is published until a
+# maintainer reviews the draft and clicks "Publish" on GitHub.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows:
+    name: Build Windows installers
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Check tag matches app version
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}".TrimStart("v")
+          $conf = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          $pkg = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          if ($tag -ne $conf -or $tag -ne $pkg) {
+            throw "Tag v$tag does not match tauri.conf.json ($conf) / package.json ($pkg)"
+          }
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Engine tests
+        run: cargo test -p orvex-core --locked
+
+      - name: Build installers
+        run: npm run tauri build
+
+      - name: Collect artifacts and checksums
+        id: collect
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out | Out-Null
+          Copy-Item target/release/bundle/nsis/*.exe out/
+          Copy-Item target/release/bundle/msi/*.msi out/
+          $lines = Get-ChildItem out -File | ForEach-Object {
+            "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name
+          }
+          # LF endings and no BOM, so `sha256sum -c` works on any platform.
+          [IO.File]::WriteAllText("$PWD/out/SHA256SUMS.txt", ($lines -join "`n") + "`n")
+          Get-Content out/SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: orvex-${{ github.ref_name }}-windows
+          path: out/*
+
+      - name: Create draft release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $notes = "docs/release-notes/$tag.md"
+          $ghArgs = @("release", "create", $tag, "--draft", "--title", "Orvex $tag", "--verify-tag")
+          if (Test-Path $notes) { $ghArgs += @("--notes-file", $notes) } else { $ghArgs += "--generate-notes" }
+          # 0.x versions and tags with a suffix (v1.0.0-rc.1) are pre-releases.
+          if ($tag -match '^v0\.' -or $tag -match '-') { $ghArgs += "--prerelease" }
+          $ghArgs += (Get-ChildItem out -File | ForEach-Object { $_.FullName })
+          gh @ghArgs

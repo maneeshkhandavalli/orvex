@@ -8,7 +8,7 @@ use crate::model::{Assessment, Indicator, RiskLevel};
 /// strongest evidence of risk is shown first. The summary never claims an item
 /// is "safe" — only that no indicators were found by this check.
 pub fn assess(mut indicators: Vec<Indicator>) -> Assessment {
-    indicators.sort_by(|a, b| b.weight.cmp(&a.weight));
+    indicators.sort_by_key(|i| std::cmp::Reverse(i.weight));
     let score = indicators
         .iter()
         .map(|i| i.weight)
