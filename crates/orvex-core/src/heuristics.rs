@@ -89,6 +89,61 @@ const RISKY_FINAL_EXTS: &[&str] = &[
     "exe", "scr", "com", "pif", "bat", "cmd", "vbs", "js", "hta", "lnk", "ps1", "msi",
 ];
 
+/// Lure extensions that legitimate self-extracting archives also use
+/// (`drivers.zip.exe`), so they are treated more leniently than documents.
+const ARCHIVE_LURE_EXTS: &[&str] = &["zip", "rar"];
+
+/// For an `invoice.pdf.exe`-style name (already lower-cased), the lure and the
+/// real extension.
+fn disguised_extension(name: &str) -> Option<(&str, &str)> {
+    let parts: Vec<&str> = name.split('.').collect();
+    if parts.len() < 3 {
+        return None;
+    }
+    let last = parts[parts.len() - 1];
+    let prev = parts[parts.len() - 2];
+    (RISKY_FINAL_EXTS.contains(&last) && DOCUMENT_LURE_EXTS.contains(&prev)).then_some((prev, last))
+}
+
+/// A file name deliberately built to make a program look like a harmless file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Deception {
+    /// `invoice.pdf.exe`: a document or media extension in front of a program one.
+    DocumentDisguise,
+    /// `drivers.zip.exe`: the same trick, but also how self-extracting archives are named.
+    ArchiveDisguise,
+    /// A right-to-left override character that visually reverses part of the name.
+    TextDirection,
+}
+
+impl Deception {
+    /// Whether a valid signature may still discount this. A signature covers the
+    /// file's contents, not its name, so it can't excuse a name built to deceive.
+    /// Archive disguises are exempt because self-extracting archives use them.
+    pub fn overrides_signature_trust(self) -> bool {
+        !matches!(self, Deception::ArchiveDisguise)
+    }
+}
+
+/// The deceptive naming tricks present in `path`'s file name. These are the
+/// same checks that produce the name indicators in [`path_indicators`].
+pub fn deceptions(path: &str) -> Vec<Deception> {
+    let p = norm(path);
+    let name = p.rsplit('/').next().unwrap_or(&p);
+    let mut out = Vec::new();
+    if let Some((lure, _)) = disguised_extension(name) {
+        out.push(if ARCHIVE_LURE_EXTS.contains(&lure) {
+            Deception::ArchiveDisguise
+        } else {
+            Deception::DocumentDisguise
+        });
+    }
+    if path.contains('\u{202E}') {
+        out.push(Deception::TextDirection);
+    }
+    out
+}
+
 const CRACK_KEYWORDS: &[&str] = &[
     "crack",
     "cracked",
@@ -160,20 +215,15 @@ pub fn path_indicators(path: &str, file_type: FileType) -> Vec<Indicator> {
     }
 
     // invoice.pdf.exe style double extensions.
-    let parts: Vec<&str> = name.split('.').collect();
-    if parts.len() >= 3 {
-        let last = parts[parts.len() - 1];
-        let prev = parts[parts.len() - 2];
-        if RISKY_FINAL_EXTS.contains(&last) && DOCUMENT_LURE_EXTS.contains(&prev) {
-            out.push(Indicator::new(
-                K::Name,
-                45,
-                "Disguised file extension",
-                format!(
-                    "The file name ends in '.{prev}.{last}'. It looks like a .{prev} file but actually runs as a program."
-                ),
-            ));
-        }
+    if let Some((prev, last)) = disguised_extension(&name) {
+        out.push(Indicator::new(
+            K::Name,
+            45,
+            "Disguised file extension",
+            format!(
+                "The file name ends in '.{prev}.{last}'. It looks like a .{prev} file but actually runs as a program."
+            ),
+        ));
     }
     // Unicode right-to-left override trick (e.g. "photo\u{202E}gpj.exe").
     if path.contains('\u{202E}') {
@@ -486,6 +536,36 @@ mod tests {
             FileType::Executable,
         );
         assert!(titles(&v).contains(&"Disguised file extension"));
+    }
+
+    #[test]
+    fn classifies_deceptive_names() {
+        use Deception::*;
+        assert_eq!(
+            deceptions(r"C:\Users\x\Downloads\Invoice.PDF.exe"),
+            vec![DocumentDisguise]
+        );
+        assert_eq!(
+            deceptions(r"C:\Users\x\Downloads\drivers.zip.exe"),
+            vec![ArchiveDisguise]
+        );
+        assert_eq!(
+            deceptions(r"C:\Users\x\Downloads\files.rar.exe"),
+            vec![ArchiveDisguise]
+        );
+        assert_eq!(
+            deceptions("C:\\x\\photo\u{202E}gpj.exe"),
+            vec![TextDirection]
+        );
+        assert_eq!(
+            deceptions("C:\\x\\inv\u{202E}oice.pdf.exe"),
+            vec![DocumentDisguise, TextDirection]
+        );
+        assert!(deceptions(r"C:\Users\x\Downloads\setup.exe").is_empty());
+        assert!(deceptions(r"C:\Users\x\Downloads\python-3.12.1.exe").is_empty());
+        assert!(DocumentDisguise.overrides_signature_trust());
+        assert!(TextDirection.overrides_signature_trust());
+        assert!(!ArchiveDisguise.overrides_signature_trust());
     }
 
     #[test]
