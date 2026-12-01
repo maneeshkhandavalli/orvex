@@ -40,6 +40,14 @@ Install only one. Installing both gives you two separate copies.
 4. If SmartScreen shows **"Windows protected your PC"**, that's expected for unsigned software. Once the checksum matches, choose **More info → Run anyway**. If the checksum doesn't match, delete the file and don't run it.
 5. Open Orvex from the Start menu. To have it start with Windows, turn on **Settings → Start Orvex when I sign in**.
 
+### Finding Orvex in the tray
+
+Closing the window doesn't quit Orvex. It keeps monitoring from the system tray (the notification area next to the clock). **Windows hides new tray icons by default**, so Orvex may be under the **^ Show hidden icons** arrow rather than next to the clock.
+
+- **Left-click** the icon to open Orvex. **Right-click** it for **Open Orvex**, **Run startup check** and **Quit Orvex**.
+- To keep it visible on Windows 11: **Settings → Personalization → Taskbar → Other system tray icons**, then turn on **Orvex**. You can also drag the icon from the hidden-icons menu onto the taskbar.
+- When Orvex starts with Windows, it starts hidden in the tray and runs its startup check there.
+
 **Uninstall:** Windows **Settings → Apps → Installed apps → Orvex → Uninstall**. Your history, quarantine and trust list stay in `%LOCALAPPDATA%\io.github.maneeshkhandavalli.orvex`. Restore anything you need from quarantine first, then delete that folder to remove them.
 
 ## Verify your download
