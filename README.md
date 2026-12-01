@@ -21,7 +21,7 @@ Every verdict is a **0–100 score built from individual indicators**, each with
 
 ## Privacy
 
-All analysis happens locally. Orvex makes no network requests, has no telemetry and no cloud lookups. Revocation checks use only the local certificate cache. Your history, quarantine and trust list live in `%LOCALAPPDATA%\dev.orvex.app`.
+All analysis happens locally. Orvex makes no network requests, has no telemetry and no cloud lookups. Revocation checks use only the local certificate cache. Your history, quarantine and trust list live in `%LOCALAPPDATA%\io.github.maneeshkhandavalli.orvex`.
 
 ## Architecture
 
