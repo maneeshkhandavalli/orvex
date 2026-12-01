@@ -64,6 +64,22 @@ cargo run -p orvex-core --release --example smoke     # full scan of this machin
 
 Run Orvex as administrator to change machine-wide startup entries and to see details of elevated processes.
 
+## Keyboard
+
+The interface is built like a terminal session and can be driven entirely from the keyboard:
+
+| Keys | Action |
+| --- | --- |
+| `Alt+1` … `Alt+9` | Switch tabs (overview, startup, downloads, inspect, processes, network, quarantine, history, settings) |
+| `Ctrl+K` or `:` | Command palette: navigate, run the startup check, inspect a file |
+| `/` | Focus the filter on the current page (`Esc` clears it) |
+| `Tab`, `Enter` | Move through rows and open the detail pane |
+| `Esc` | Close the detail pane or palette |
+
+## Releases
+
+Pushing a `v*` tag runs `.github/workflows/release.yml`. It builds the NSIS and MSI installers on Windows and attaches them, with `SHA256SUMS.txt`, to a **draft** GitHub release, which a maintainer reviews and publishes by hand. Release notes come from `docs/release-notes/<tag>.md`. The tag must match the version in `package.json` and `src-tauri/tauri.conf.json`.
+
 ## Limitations (honest list)
 
 - **No pre-execution blocking yet.** Stopping a program at the moment it launches requires a signed kernel minifilter driver. Today Orvex inspects downloads on arrival and detects risky processes within a few seconds of starting.

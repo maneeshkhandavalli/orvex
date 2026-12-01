@@ -1,80 +1,73 @@
 # Orvex — Session Handover
 
-_Last updated: 2026-12-01. Written at the end of the first build session._
+_Last updated: 2026-12-01, end of the second session._
 
 ## TL;DR
 
-Orvex v0.1.0 builds, runs and is pushed to `main` on
-https://github.com/maneeshkhandavalli/orvex (latest commit `9726dd5`). Both Windows
-installers are built. All manual tests have passed **except the "start at sign-in"
-test**, which the user is running now (reinstall → enable in Settings → restart).
-The next step is setting up CI and the release workflow (step 2 below).
+The start-at-sign-in test passed, so every manual test of v0.1.0 has now passed. This session made five changes:
 
-## What was done
+- fixed a false positive that re-alerted on every boot
+- fixed the Overview headline
+- redesigned the UI as a security terminal
+- added CI and draft-release workflows
+- replaced the app icon
 
-### 1. Built the app from scratch
-- **Toolchain installed via winget:** rustup (stable 1.100, MSVC) and the VS 2022 Build Tools C++ workload.
-- **Scaffold:** Tauri 2 + React 19 + TypeScript + Vite, organized as a Cargo workspace.
-- **`crates/orvex-core`** (engine, no UI code):
-  - Authenticode verification through WinVerifyTrust: embedded signatures, catalog signatures (most Windows files), MSIX package signatures, signer names, and tamper detection.
-  - Startup persistence enumeration: Run/RunOnce keys (HKCU, HKLM, WOW64), Startup folders with `.lnk` parsing, scheduled tasks (`schtasks /query /xml`), auto-start services (including svchost `ServiceDll`), Winlogon Shell/Userinit, and IFEO Debugger hijacks. Disable/restore keeps a backup.
-  - Heuristics (`heuristics.rs`): disguised extensions, right-to-left-override names, system-binary masquerading, crack/keygen naming, risky locations, packers/entropy, suspicious command lines (encoded PowerShell, certutil, mshta, regsvr32, rundll32, bitsadmin), Office-spawns-shell, and suspicious ports.
-  - Risk scoring (`risk.rs`): indicators sum to a 0–100 score and a level (Clean/Low/Medium/High/Critical, plus Trusted). The word "safe" is never used.
-  - Also: processes (sysinfo), TCP v4/v6 connections (GetExtendedTcpTable), Mark-of-the-Web reading, quarantine (XOR-encoded, restore re-applies the download mark, refuses the Windows dir), trust/block list by SHA-256, and SQLite history (`store.rs`).
-  - Examples: `examples/inspect.rs` (CLI file inspector) and `examples/smoke.rs` (full scan of this machine).
-- **`src-tauri`:**
-  - IPC commands (`commands.rs`), tray menu, notifications, autostart (`--background` flag), single-instance, and close-to-tray.
-  - Monitors (`monitor.rs`): launch-time startup scan, new-process poll every 4s, startup-change diff every 90s, and a Downloads folder watcher (`notify`).
-- **`src/` (UI):** pages for Overview, Startup, Downloads, Inspect (drag and drop), Processes, Network, Quarantine (plus the trust list), History and Settings.
+**All of this is committed locally and NOT pushed** (`main` is 7 commits ahead of `origin/main`). The installers in `target/release/bundle` are stale (built before the redesign). Next: push, watch CI, rebuild and re-test the installer, then tag `v0.1.0`.
 
-### 2. Verified
-- 29 unit tests pass; clippy is clean apart from 3 `sort_by_key` style suggestions; `tsc` is clean.
-- **Real scan of this PC:** about 161 startup items in about 5s (1 Low: Free Download Manager, unsigned), about 400 processes, and about 90 connections.
-- **Crafted samples:** tampered `explorer.exe` scored Critical 90, fake `svchost.exe` in Temp Critical 100, `invoice.pdf.exe` with an internet mark Critical 98.
-- The live Downloads watcher and process monitor both alerted correctly.
-- **False positive fixed:** MSIX/Store apps were flagged as "unsigned"; they now show as `PackageSigned`.
+## Done in session 2
 
-### 3. Release preparation
-- **License:** Apache-2.0 (GitHub's LICENSE file kept), plus `license`/`repository` fields in all manifests.
-- **Repo review:** no secrets or personal data found. `.gitignore` now also covers `.env*`, signing certificates (`*.pfx`, `*.pem`, …) and `*.db`.
-- **Commits pushed to `origin/main`:**
-  - `f3eeafc`: the full app, committed on top of GitHub's initial commit (no force push).
-  - `9726dd5`: bundle identifier changed from `dev.orvex.app` to `io.github.maneeshkhandavalli.orvex`. `.app` clashes with macOS bundles, and changing it before any release avoids migrating user data later.
-- **`npm run tauri build` succeeds with no warnings:**
-  - `target\release\bundle\nsis\Orvex_0.1.0_x64-setup.exe` (2.6 MB)
-  - `target\release\bundle\msi\Orvex_0.1.0_x64_en-US.msi` (3.6 MB)
-  - The installers are **unsigned**, so SmartScreen will warn.
+1. **Per-user service false positive** (`33b25e7`).
+   - Windows copies per-user service templates (`CDPUserSvc`, `WpnUserService`, `WebThreatDefUserSvc`, `cbdhsvc`) at every sign-in. Each copy gets a new suffix (`_d1050`), so every reboot raised "New startup item" alerts (seen in History, 4 per boot).
+   - `collect_services` in `platform/windows/startup.rs` now skips a service with the `SERVICE_USERSERVICE_INSTANCE` (0x80) type bit **only when its template exists**, so malware can't hide just by setting the flag.
+   - Covered by a unit test.
+2. **Overview headline** (`e464efe`). It now states "N high-risk startup items to review" and "N high-risk detections in the last 7 days" separately. The "high-risk startup" readout counts the same thing as the headline.
+3. **Terminal UI redesign** (`60ecb0e`). Covers all nine pages; IPC, events and page logic are unchanged. The design language:
+   - **Layout:** tmux-style tab strip (Alt+1–9) and a status line (mode, path, monitors, clock). Each page starts with a prompt line, e.g. `orvex:~/startup$ audit --persistence`.
+   - **Colour:** ink and bone palette, with reverse video for interaction. Hue is used only for risk: NIL grey → LOW khaki → SUSP amber → HIGH vermilion → CRIT red. The only cool hue is "nominal" sage (`#84c3ac`), used for running monitors and cursors.
+   - **Fonts:** Martian Mono (variable) for titles and figures, IBM Plex Mono for everything else. Both come from `@fontsource` packages, so they're bundled and the app makes no network calls.
+   - **Components** (`src/components.tsx`): `Pane` (titled TUI border), `RiskBadge` (code + 5-cell meter + score), `PathText`, `CheckFlag`, `Kbd`, `Braille` spinner, `Spinner` with skeleton rows, `rowClass(level)` for coloured row edges.
+   - **Command palette** (`Ctrl+K` / `:`): navigation, "run startup check" (goes through the Startup page via `pendingScan`), and "inspect a file…" (passes `pendingPath` to Inspect). `/` focuses the page filter.
+   - All styling is in `src/styles.css`. Design tokens are at the top; there's no CSS framework.
+4. **App icon** (`870e2c6`): an "O" plus a block cursor on an ink tile. The source is `src-tauri/icons/source/` (SVG plus `render-icon.ps1`, which renders with GDI+ because Pillow isn't installed), then `npx tauri icon`. Only desktop sizes are kept.
+5. **CI and releases** (`c961f72`):
+   - `ci.yml`: tsc, UI build, core tests, `clippy -D warnings`, and a debug build on windows-latest, plus core tests on ubuntu-latest.
+   - `release.yml`: on a `v*` tag it checks the tag against the app version, builds the installers, writes `SHA256SUMS.txt`, and creates a **draft** release. It's marked as a pre-release for 0.x versions. Notes are read from `docs/release-notes/<tag>.md`.
+   - Fixed the 3 `sort_by_key` clippy lints.
+   - **Neither workflow has run yet.** The Linux job is unverified locally: it depends on `orvex-core` compiling with the platform stubs, as the README claims.
+6. Drafted `docs/release-notes/v0.1.0.md` (alpha, unsigned, no blocking at launch, use alongside Defender, checksum instructions). Added Keyboard and Releases sections to the README.
 
-### 4. Manual testing by the user (installed build)
-- Passed: install, Start menu and tray, close-to-tray and Quit, Inspect, quarantine/restore/delete, disable/re-enable startup item, terminate process, trust/block list, uninstall.
-- **In progress:** "Start Orvex when I sign in". Reinstall, enable it, restart, and confirm Orvex starts hidden in the tray and runs the startup check.
+### Verified this session
+- 30 unit tests pass; clippy is clean with `-D warnings`; `tsc` is clean; `vite build` succeeds.
+- Ran the dev app and screenshotted every page:
+  - the Startup drawer
+  - the command palette, including "run startup check", which re-ran the scan
+  - Alt+digit navigation
+- A real smoke scan returns 158 startup entries, and the 4 per-user service copies are no longer listed.
 
 ## What is left (in priority order)
 
-1. **Confirm the startup test result** with the user. If it failed, check:
-   - `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` for the Orvex entry with `--background`;
-   - `tauri-plugin-autostart` in `src-tauri/src/lib.rs`;
-   - `monitor::start` and the `scan_on_launch` setting.
-2. **CI and releases (GitHub Actions):**
-   - On push/PR: `cargo test -p orvex-core`, `cargo clippy`, `npx tsc --noEmit`, and a build.
-   - On a `v*` tag: build the installers on `windows-latest` and attach them, with SHA-256 checksums, to a **draft** release.
-3. **Fix the misleading overview headline.** `src/pages/Overview.tsx` merges `flagged || data.detections_7d`, so it says "2 items flagged" while the startup tile says 0. Show startup findings and recent detections as separate statements.
-4. **App icon:** replace the default Tauri icon. Run `npx tauri icon <1024px.png>` with a square PNG of the Orvex shield (see `Logo` in `src/icons.tsx`).
-5. **Tag `v0.1.0` as a pre-release.** Release notes must say: alpha, unsigned, no blocking at launch, and use alongside Defender.
-6. **Code signing:** apply to the SignPath Foundation (free for open source; approval takes weeks), or check Azure Trusted Signing eligibility.
-7. **Features after the release:**
-   - Browser extension audit, and detection of processes reading browser cookie/session stores (this is the Discord/Instagram theft vector).
-   - Archive (zip/7z/iso) inspection.
+1. **Push** the 7 commits and confirm both CI jobs pass. If the Linux job fails, gate the failing code with `#[cfg(windows)]` rather than dropping the job.
+2. **Rebuild and re-test the installer** with `npm run tauri build`. Install it over the old build and check:
+   - the new icon in Start, the taskbar and the tray;
+   - the new UI;
+   - that start-at-sign-in still works;
+   - that the per-user service alerts are gone after a reboot.
+3. **Tag `v0.1.0`** (`git tag v0.1.0 && git push origin v0.1.0`). Review the draft release and its checksums, then publish it as a pre-release.
+4. **Code signing:** apply to SignPath Foundation, or check Azure Trusted Signing. Note that Orvex flags *itself* as LOW ("unsigned") in its own startup list until it's signed.
+5. **Features after the release:**
+   - Browser extension audit and cookie/session-store access detection.
+   - Archive inspection.
    - Opt-in hash reputation.
    - ETW instead of polling.
-   - Linux support (`platform/linux`).
+   - Linux support.
 
 ## Known issues and limitations
 - No pre-execution blocking (that needs a kernel minifilter); detection happens within about 4s of a process starting.
 - TCP only; no UDP or DNS yet.
 - Elevated processes and HKLM changes need Orvex to run as administrator.
-- Old dev data folder `%LOCALAPPDATA%\dev.orvex.app` is orphaned and safe to delete.
-- **Process detections are recorded once per path per session.** `alerted` in `engine.rs` lives in memory, so after a restart the same risky item alerts again. This is intended.
+- The old dev data folder `%LOCALAPPDATA%\dev.orvex.app` is orphaned and safe to delete.
+- Process detections are recorded once per path per session. `alerted` in `engine.rs` lives in memory, so the same item alerts again after a restart. This is intended.
+- A manual "run check again" or palette scan doesn't emit `scan-started`/`scan-complete`, so the status line shows `scanning` only for launch and tray scans.
 
 ## Environment notes and gotchas (this PC)
 - Windows 11 **Home**, so Windows Sandbox and Hyper-V are unavailable; test installers on the host or in a VirtualBox VM.
@@ -82,9 +75,14 @@ The next step is setting up CI and the release workflow (step 2 below).
 - Windows PowerShell 5.1:
   - `Get-Content`/`Set-Content` rewrite files in ANSI and mangle UTF-8 (em dashes). Edit files with editor tools or Python instead.
   - Piping a here-string into `py -3 -` opens the Python REPL instead of running the script. Write the script to a file and run that file.
-- The machine runs low on memory. A long-lived `npm run tauri dev` was killed once, and release builds (LTO, `codegen-units = 1`) take about 3–7 minutes.
-- Dev builds compile `sha2` and `orvex-core` with optimizations (workspace `Cargo.toml`) so scans stay fast.
-- **Verify UI changes by screenshot:** a scratchpad PowerShell script captured the Orvex window with `CopyFromScreen` and clicked by window-relative coordinates. Recreate it if needed; it is not part of the repo.
+- Pillow is not installed; use GDI+ from PowerShell for image work (see `render-icon.ps1`).
+- The machine runs low on memory. Release builds (LTO, `codegen-units = 1`) take about 3–7 minutes.
+- **The installed Orvex blocks `npm run tauri dev`.** The single-instance plugin hands the launch to the installed copy, so quit it from the tray first and start it again afterwards (`%LOCALAPPDATA%\Orvex\orvex.exe --background`).
+- **Don't toggle "Start Orvex when I sign in" in a dev build.** It would point the Run entry at `target\debug\orvex.exe`.
+- **Screenshots for UI checks:**
+  - Use a PowerShell script that finds the window through `Get-Process orvex` → `MainWindowHandle`. `FindWindow($null, …)` fails from PowerShell because `$null` becomes `""`.
+  - Click inside the page before sending keys so the WebView has focus.
+  - `SendKeys` events have no `e.code`, which is why Alt+digit also checks `e.key`.
 
 ## Useful commands
 ```sh
@@ -92,7 +90,7 @@ npm install
 npm run tauri dev                         # dev app (hot reload)
 npm run tauri build                       # installers -> target/release/bundle
 cargo test -p orvex-core                  # engine tests
-cargo clippy --workspace --all-targets
+cargo clippy --workspace --all-targets -- -D warnings
 npx tsc --noEmit
 cargo run -p orvex-core --release --example inspect -- <file>
 cargo run -p orvex-core --release --example smoke
