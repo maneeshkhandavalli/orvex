@@ -348,6 +348,88 @@ impl Inspector {
     }
 }
 
+/// Signature, origin, content and name/location indicators, with the
+/// deception policy applied. Takes no file access, so the scoring policy can be
+/// tested with synthetic signatures and origins.
+fn core_indicators(
+    path: &str,
+    file_type: FileType,
+    signature: &SignatureInfo,
+    origin: Option<&OriginInfo>,
+    pe: Option<&PeInfo>,
+) -> Vec<Indicator> {
+    let zone = origin.and_then(|o| o.zone_id);
+    let from_internet = zone.map(|z| z >= 3).unwrap_or(false);
+    let validly_signed = matches!(
+        signature.status,
+        SignatureStatus::Signed | SignatureStatus::CatalogSigned | SignatureStatus::PackageSigned
+    );
+
+    let mut indicators = Vec::new();
+    indicators.extend(signature_indicators(signature, file_type, from_internet));
+    indicators.extend(origin_indicators(origin, file_type));
+    indicators.extend(content_indicators(pe, validly_signed));
+    indicators.extend(heuristics::path_indicators(path, file_type));
+    apply_deception_policy(&mut indicators, path, zone);
+    indicators
+}
+
+const SIGNATURE_DOES_NOT_EXCUSE: &str = "Its discount is not applied because the file name is disguised: a \
+     valid publisher signature doesn't excuse a program disguised as a document. The signature covers the \
+     file's contents, not its name, so anyone can rename a signed program to trick people into running it.";
+
+/// A deceptive file name (`invoice.pdf.exe`, or a right-to-left override) is
+/// evidence of intent that a valid signature must not offset, because the name
+/// isn't covered by the signature. When one is present:
+/// - trust discounts from valid signatures are set to 0 but stay visible, with
+///   the reason; penalties (tampered or untrusted signatures) are left alone;
+/// - if the file also came from the internet or a restricted site, one
+///   combined-risk indicator (+15) is added.
+///
+/// Self-extracting-archive names (`.zip.exe`, `.rar.exe`) keep their signature
+/// discount; see [`heuristics::Deception::overrides_signature_trust`].
+fn apply_deception_policy(indicators: &mut Vec<Indicator>, path: &str, zone: Option<u32>) {
+    let deceptive = heuristics::deceptions(path)
+        .into_iter()
+        .any(heuristics::Deception::overrides_signature_trust);
+    if !deceptive {
+        return;
+    }
+
+    for i in indicators
+        .iter_mut()
+        .filter(|i| i.kind == IndicatorKind::Signature && i.weight < 0)
+    {
+        i.weight = 0;
+        i.explanation = format!("{} {SIGNATURE_DOES_NOT_EXCUSE}", i.explanation);
+    }
+
+    let combined = match zone {
+        Some(3) => Some((
+            "Disguised program downloaded from the internet",
+            "Windows marked this file as downloaded from the internet, and its name is built to make a program \
+             look like a harmless file. Disguised downloads are one of the most common ways people are tricked \
+             into running malware.",
+        )),
+        Some(4) => Some((
+            "Disguised program from a restricted site",
+            "Windows marked this file as coming from a site in the Restricted zone, which it treats as \
+             untrusted, and its name is built to make a program look like a harmless file.",
+        )),
+        _ => None,
+    };
+    if let Some((title, explanation)) = combined
+        && !indicators.iter().any(|i| i.title == title)
+    {
+        indicators.push(Indicator::new(
+            IndicatorKind::Origin,
+            15,
+            title,
+            explanation,
+        ));
+    }
+}
+
 /// Inspect a file without caching or trust rules.
 pub fn inspect_file(path: &Path) -> FileReport {
     let Ok(meta) = std::fs::metadata(path) else {
@@ -404,21 +486,13 @@ pub fn inspect_file(path: &Path) -> FileReport {
         _ => signature,
     };
 
-    let from_internet = origin
-        .as_ref()
-        .and_then(|o| o.zone_id)
-        .map(|z| z >= 3)
-        .unwrap_or(false);
-    let validly_signed = matches!(
-        signature.status,
-        SignatureStatus::Signed | SignatureStatus::CatalogSigned | SignatureStatus::PackageSigned
+    let mut indicators = core_indicators(
+        &path_str,
+        file_type,
+        &signature,
+        origin.as_ref(),
+        pe.as_ref(),
     );
-
-    let mut indicators = Vec::new();
-    indicators.extend(signature_indicators(&signature, file_type, from_internet));
-    indicators.extend(origin_indicators(origin.as_ref(), file_type));
-    indicators.extend(content_indicators(pe.as_ref(), validly_signed));
-    indicators.extend(heuristics::path_indicators(&path_str, file_type));
 
     // Extension says "document" but content is a program.
     if is_pe
@@ -521,6 +595,230 @@ mod tests {
             Some("2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824")
         );
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    // ---- Deception vs signature trust -------------------------------------
+
+    fn sig(status: SignatureStatus, signer: Option<&str>) -> SignatureInfo {
+        SignatureInfo {
+            status,
+            signer: signer.map(Into::into),
+            code: None,
+            detail: "test".into(),
+        }
+    }
+
+    fn origin(zone: u32) -> OriginInfo {
+        OriginInfo {
+            zone_id: Some(zone),
+            host_url: Some("https://example.invalid/file".into()),
+            referrer_url: None,
+            raw: String::new(),
+        }
+    }
+
+    /// Score an executable named `name` in a Downloads folder.
+    fn score(name: &str, signature: &SignatureInfo, zone: Option<u32>) -> Assessment {
+        let path = format!(r"C:\Users\test\Downloads\{name}");
+        let o = zone.map(origin);
+        risk::assess(core_indicators(
+            &path,
+            FileType::Executable,
+            signature,
+            o.as_ref(),
+            None,
+        ))
+    }
+
+    fn microsoft() -> SignatureInfo {
+        sig(SignatureStatus::Signed, Some("Microsoft Corporation"))
+    }
+    fn third_party() -> SignatureInfo {
+        sig(SignatureStatus::Signed, Some("Contoso Ltd"))
+    }
+
+    const INTERNET: Option<u32> = Some(3);
+    const RESTRICTED: Option<u32> = Some(4);
+    const LOCAL: Option<u32> = None;
+    const RTLO_NAME: &str = "photo\u{202E}gpj.exe";
+
+    /// One matrix row: label, file name, signature, zone, expected score and level.
+    type Case = (
+        &'static str,
+        &'static str,
+        SignatureInfo,
+        Option<u32>,
+        i32,
+        RiskLevel,
+    );
+
+    #[test]
+    fn deception_scoring_matrix() {
+        use RiskLevel::*;
+        let catalog = sig(SignatureStatus::CatalogSigned, Some("Microsoft Windows"));
+        let unsigned = sig(SignatureStatus::Unsigned, None);
+        let tampered = sig(SignatureStatus::Tampered, Some("Contoso Ltd"));
+        let untrusted = sig(SignatureStatus::Untrusted, Some("Contoso Ltd"));
+
+        #[rustfmt::skip]
+        let cases: Vec<Case> = vec![
+            // Normally named programs keep their signature discounts (unchanged).
+            ("microsoft, normal, internet",   "setup.exe",       microsoft(),       INTERNET,   0,   Clean),
+            ("microsoft, normal, local",      "setup.exe",       microsoft(),       LOCAL,      0,   Clean),
+            ("third-party, normal, internet", "setup.exe",       third_party(),     INTERNET,   0,   Clean),
+            ("unsigned, normal, internet",    "setup.exe",       unsigned.clone(),  INTERNET,   33,  Low),
+            ("unsigned, normal, local",       "setup.exe",       unsigned.clone(),  LOCAL,      20,  Low),
+            // Disguised as a document: signature discount suppressed.
+            ("microsoft, disguised, internet",  "invoice.pdf.exe", microsoft(),     INTERNET,   68,  High),
+            ("microsoft, disguised, local",     "invoice.pdf.exe", microsoft(),     LOCAL,      50,  Medium),
+            ("catalog, disguised, internet",    "invoice.pdf.exe", catalog,         INTERNET,   68,  High),
+            ("third-party, disguised, internet","invoice.pdf.exe", third_party(),   INTERNET,   68,  High),
+            ("third-party, disguised, local",   "invoice.pdf.exe", third_party(),   LOCAL,      50,  Medium),
+            ("third-party, disguised, restricted", "invoice.pdf.exe", third_party(), RESTRICTED, 90, Critical),
+            ("unsigned, disguised, internet",   "invoice.pdf.exe", unsigned.clone(), INTERNET,  93,  Critical),
+            ("unsigned, disguised, local",      "invoice.pdf.exe", unsigned.clone(), LOCAL,     65,  High),
+            // Right-to-left override trick.
+            ("microsoft, text-direction, internet", RTLO_NAME,     microsoft(),     INTERNET,   83,  Critical),
+            ("microsoft, text-direction, local",    RTLO_NAME,     microsoft(),     LOCAL,      65,  High),
+            // Self-extracting archives keep the discount (exception preserved).
+            ("third-party, sfx .zip.exe, internet", "drivers.zip.exe", third_party(), INTERNET, 38,  Medium),
+            ("microsoft, sfx .rar.exe, local",      "files.rar.exe",   microsoft(),   LOCAL,    20,  Low),
+            // Signature penalties are never suppressed.
+            ("tampered, disguised, internet",   "invoice.pdf.exe", tampered,        INTERNET,   100, Critical),
+            ("untrusted, disguised, internet",  "invoice.pdf.exe", untrusted,       INTERNET,   98,  Critical),
+        ];
+
+        let mut failures = Vec::new();
+        for (label, name, signature, zone, want_score, want_level) in &cases {
+            let a = score(name, signature, *zone);
+            if a.score != *want_score || a.level != *want_level {
+                failures.push(format!(
+                    "{label}: got {} {:?}, want {want_score} {want_level:?}\n  {:?}",
+                    a.score,
+                    a.level,
+                    a.indicators
+                        .iter()
+                        .map(|i| (i.weight, i.title.as_str()))
+                        .collect::<Vec<_>>()
+                ));
+            }
+        }
+        assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+    }
+
+    fn signature_indicator(a: &Assessment) -> &Indicator {
+        a.indicators
+            .iter()
+            .find(|i| i.kind == IndicatorKind::Signature)
+            .expect("signature indicator present")
+    }
+
+    fn count_titled(a: &Assessment, title: &str) -> usize {
+        a.indicators.iter().filter(|i| i.title == title).count()
+    }
+
+    #[test]
+    fn suppressed_signature_stays_visible_with_weight_zero_and_reason() {
+        for s in [microsoft(), third_party()] {
+            let a = score("invoice.pdf.exe", &s, INTERNET);
+            let i = signature_indicator(&a);
+            assert_eq!(i.weight, 0, "{i:?}");
+            assert!(i.title.starts_with("Signed by"), "{i:?}");
+            assert!(
+                i.explanation
+                    .contains("doesn't excuse a program disguised as a document"),
+                "{i:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn normal_names_keep_their_signature_discount() {
+        assert_eq!(
+            signature_indicator(&score("setup.exe", &microsoft(), INTERNET)).weight,
+            -30
+        );
+        assert_eq!(
+            signature_indicator(&score("setup.exe", &third_party(), INTERNET)).weight,
+            -15
+        );
+        let sfx = score("drivers.zip.exe", &third_party(), INTERNET);
+        assert_eq!(signature_indicator(&sfx).weight, -15);
+        assert_eq!(
+            count_titled(&sfx, "Disguised program downloaded from the internet"),
+            0
+        );
+    }
+
+    #[test]
+    fn signature_penalties_are_not_suppressed() {
+        let tampered = sig(SignatureStatus::Tampered, Some("Contoso Ltd"));
+        assert_eq!(
+            signature_indicator(&score("invoice.pdf.exe", &tampered, INTERNET)).weight,
+            65
+        );
+        let untrusted = sig(SignatureStatus::Untrusted, Some("Contoso Ltd"));
+        assert_eq!(
+            signature_indicator(&score("invoice.pdf.exe", &untrusted, INTERNET)).weight,
+            30
+        );
+    }
+
+    #[test]
+    fn combined_origin_indicator_matches_zone_and_is_added_once() {
+        let internet = score("invoice.pdf.exe", &third_party(), INTERNET);
+        assert_eq!(
+            count_titled(&internet, "Disguised program downloaded from the internet"),
+            1
+        );
+        assert_eq!(
+            count_titled(&internet, "Disguised program from a restricted site"),
+            0
+        );
+
+        let restricted = score("invoice.pdf.exe", &third_party(), RESTRICTED);
+        assert_eq!(
+            count_titled(&restricted, "Disguised program from a restricted site"),
+            1
+        );
+        assert_eq!(
+            count_titled(
+                &restricted,
+                "Disguised program downloaded from the internet"
+            ),
+            0
+        );
+
+        let local = score("invoice.pdf.exe", &third_party(), LOCAL);
+        assert!(
+            local
+                .indicators
+                .iter()
+                .all(|i| !i.title.starts_with("Disguised program"))
+        );
+
+        // Both tricks in one name still add the combined indicator only once.
+        let both = score("inv\u{202E}oice.pdf.exe", &third_party(), INTERNET);
+        assert_eq!(
+            count_titled(&both, "Disguised program downloaded from the internet"),
+            1
+        );
+
+        // Applying the policy again changes nothing.
+        let path = r"C:\Users\test\Downloads\invoice.pdf.exe";
+        let o = origin(3);
+        let mut ind = core_indicators(path, FileType::Executable, &third_party(), Some(&o), None);
+        let before = ind
+            .iter()
+            .map(|i| (i.weight, i.title.clone()))
+            .collect::<Vec<_>>();
+        apply_deception_policy(&mut ind, path, Some(3));
+        assert_eq!(
+            before,
+            ind.iter()
+                .map(|i| (i.weight, i.title.clone()))
+                .collect::<Vec<_>>()
+        );
     }
 
     #[test]
