@@ -256,6 +256,22 @@ fn collect_ifeo(out: &mut Vec<StartupEntry>) {
     }
 }
 
+/// `SERVICE_USERSERVICE_INSTANCE`: a per-sign-in copy of a per-user service
+/// template, named `<template>_<session suffix>`.
+const SERVICE_USERSERVICE_INSTANCE: u32 = 0x80;
+
+/// For a per-user service instance, the template name it was copied from.
+/// Windows creates these copies with a new suffix at every sign-in, so keying
+/// them by name would report a "new startup item" after every restart.
+pub(crate) fn user_service_template(name: &str, ty: u32) -> Option<&str> {
+    if ty & SERVICE_USERSERVICE_INSTANCE == 0 {
+        return None;
+    }
+    let (template, suffix) = name.rsplit_once('_')?;
+    (!template.is_empty() && !suffix.is_empty() && suffix.chars().all(|c| c.is_ascii_hexdigit()))
+        .then_some(template)
+}
+
 fn collect_services(out: &mut Vec<StartupEntry>) {
     let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
     let root_path = r"SYSTEM\CurrentControlSet\Services";
@@ -270,6 +286,14 @@ fn collect_services(out: &mut Vec<StartupEntry>) {
         let start: u32 = svc.get_value("Start").unwrap_or(4);
         // Win32 own/shared process services that start automatically.
         if ty & 0x30 == 0 || start != 2 {
+            continue;
+        }
+        // Per-sign-in copies are covered by their template's entry. Only skip
+        // when the template really exists, so a service cannot hide by merely
+        // setting the instance flag.
+        if let Some(template) = user_service_template(&name, ty)
+            && root.open_subkey_with_flags(template, KEY_READ).is_ok()
+        {
             continue;
         }
         let Ok(image) = svc.get_value::<String, _>("ImagePath") else {
@@ -546,6 +570,21 @@ fn run_schtasks(args: &[&str]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recognizes_per_user_service_instances() {
+        assert_eq!(
+            user_service_template("webthreatdefusersvc_d1050", 0xe0),
+            Some("webthreatdefusersvc")
+        );
+        assert_eq!(user_service_template("CDPUserSvc_4a2f1", 0xd0), Some("CDPUserSvc"));
+        // Templates and ordinary services are not instances.
+        assert_eq!(user_service_template("CDPUserSvc", 0x60), None);
+        assert_eq!(user_service_template("My_Service_1", 0x10), None);
+        // Instance flag set but the name has no session suffix.
+        assert_eq!(user_service_template("evil_svc", 0xe0), None);
+        assert_eq!(user_service_template("_d1050", 0xe0), None);
+    }
 
     #[test]
     fn parses_schtasks_output() {
