@@ -42,3 +42,6 @@ dist-ssr
 *.db-wal
 *.db-shm
 *.sqlite
+
+# Local knowledge graph (contains machine-specific paths and caches)
+graphify-out/
