@@ -116,7 +116,8 @@ fn signature_indicators(
             S,
             -20,
             "Part of a signed app package",
-            "This file belongs to a Microsoft Store / MSIX app. Windows verified the package signature when it was              installed, and the install folder is protected from modification.",
+            "This file belongs to a Microsoft Store / MSIX app. Windows verified the package signature when it was \
+             installed, and the install folder is protected from modification.",
         )],
         SignatureStatus::CatalogSigned => vec![Indicator::new(
             S,

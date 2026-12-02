@@ -577,7 +577,10 @@ mod tests {
             user_service_template("webthreatdefusersvc_d1050", 0xe0),
             Some("webthreatdefusersvc")
         );
-        assert_eq!(user_service_template("CDPUserSvc_4a2f1", 0xd0), Some("CDPUserSvc"));
+        assert_eq!(
+            user_service_template("CDPUserSvc_4a2f1", 0xd0),
+            Some("CDPUserSvc")
+        );
         // Templates and ordinary services are not instances.
         assert_eq!(user_service_template("CDPUserSvc", 0x60), None);
         assert_eq!(user_service_template("My_Service_1", 0x10), None);
