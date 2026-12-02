@@ -60,10 +60,6 @@ v0.1.0 is a verified **draft pre-release** on GitHub, re-tagged to include the c
    - Linux support.
    - Close the disguised-name gaps listed in the v0.1.0 notes: space-padded names, `.docm`/`.rtf` as the lure, `.cpl`/`.wsf` as the program.
 
-### Small cleanups noticed (not urgent)
-- `crates/orvex-core/src/inspect.rs` (the `PackageSigned` explanation) has a string missing its `\` line continuation, so it embeds a run of spaces ("was              installed"). HTML collapses it in the UI, but notifications and logs show it.
-- `cargo fmt --check` reports one pre-existing diff in `platform/windows/startup.rs` tests. CI doesn't run rustfmt.
-
 ## Known issues and limitations
 - No pre-execution blocking (that needs a kernel minifilter); detection happens within about 4s of a process starting.
 - TCP only; no UDP or DNS yet.
