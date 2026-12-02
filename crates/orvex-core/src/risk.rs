@@ -16,19 +16,23 @@ pub fn assess(mut indicators: Vec<Indicator>) -> Assessment {
         .clamp(0, 100);
     let level = RiskLevel::from_score(score);
 
+    let top: Vec<&str> = indicators
+        .iter()
+        .filter(|i| i.weight > 0)
+        .take(3)
+        .map(|i| i.title.as_str())
+        .collect();
     let summary = match level {
+        // A clean score can still carry minor indicators (or ones offset by a
+        // signature). Name them rather than claim none were found.
+        RiskLevel::Clean if !top.is_empty() => format!(
+            "Only minor risk indicators: {}. That is not a guarantee the item is harmless.",
+            top.join("; ")
+        ),
         RiskLevel::Clean => {
             "No risk indicators were found by this check. That is not a guarantee the item is harmless.".to_string()
         }
-        _ => {
-            let top: Vec<&str> = indicators
-                .iter()
-                .filter(|i| i.weight > 0)
-                .take(3)
-                .map(|i| i.title.as_str())
-                .collect();
-            format!("{}: {}.", level.label(), top.join("; "))
-        }
+        _ => format!("{}: {}.", level.label(), top.join("; ")),
     };
 
     Assessment {
@@ -68,6 +72,29 @@ mod tests {
         let a = assess(vec![]);
         assert_eq!(a.level, RiskLevel::Clean);
         assert!(!a.summary.to_lowercase().contains(" safe"));
+    }
+
+    #[test]
+    fn clean_with_minor_indicators_names_them() {
+        let a = assess(vec![Indicator::new(
+            IndicatorKind::Persistence,
+            10,
+            "Points to a file that doesn't exist",
+            "",
+        )]);
+        assert_eq!(a.level, RiskLevel::Clean);
+        assert!(!a.summary.starts_with("No risk indicators"));
+        assert!(a.summary.contains("Points to a file that doesn't exist"));
+        assert!(!a.summary.to_lowercase().contains(" safe"));
+
+        // Offset by a signature: still clean, still named.
+        let b = assess(vec![
+            Indicator::new(IndicatorKind::Signature, -30, "Signed by Microsoft", ""),
+            Indicator::new(IndicatorKind::Location, 10, "Located in Downloads", ""),
+        ]);
+        assert_eq!(b.score, 0);
+        assert!(b.summary.contains("Located in Downloads"));
+        assert!(!b.summary.contains("Signed by"));
     }
 
     #[test]
