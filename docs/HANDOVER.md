@@ -1,55 +1,58 @@
 # Orvex — Session Handover
 
-_Last updated: 2026-12-02, session 3._
+_Last updated: 2026-12-02, end of session 3._
 
 ## TL;DR
 
-v0.1.0 is built, tagged and sitting as a **draft pre-release** on GitHub. Its checksums and build-provenance attestations verify. Nothing is public yet.
-
-Open before publishing:
-
-- the post-reboot check on the final build;
-- one small fix on the branch `fix/clean-summary-minor-indicators` (below). Decide whether it goes into v0.1.0, which means re-tagging, or waits for v0.1.1.
+v0.1.0 is a verified **draft pre-release** on GitHub, re-tagged to include the clean-summary fix (#8). Nothing is public yet. Before publishing, one check is left: the reboot test on this build (below). After that, publishing is the maintainer's call.
 
 ## State of the release
 
-- `main` holds PRs #1–#7, and CI and CodeQL are green on the last merge.
+- `main` holds PRs #1–#9, and CI and CodeQL are green.
   - #1 is the terminal UI, CI/release workflows and startup fixes.
   - #2 rebuilds the exe icon resource when the icons change.
   - #3 adds the calm Overview with an attention queue, and the Paper theme.
   - #4 adds provenance attestations and `docs/RELEASING.md`.
   - #5 and #7 are the release notes.
   - #6 stops a valid signature from discounting a disguised name.
-- Tag `v0.1.0` points at `4ebe3e6`, the tip of `main`. The Release workflow succeeded and created the draft with three files: `Orvex_0.1.0_x64-setup.exe`, `Orvex_0.1.0_x64_en-US.msi` and `SHA256SUMS.txt`. It is marked as a pre-release.
-- Verified on 2026-12-02 from a fresh download of the draft:
+  - #8 makes Clean summaries name their minor indicators.
+  - #9 is the handover.
+- On 2026-12-02 the first v0.1.0 tag (`4ebe3e6`) and its draft were deleted. `v0.1.0` was re-tagged at `179c6b1`; the only change since #8 (`7684ba3`) is `docs/HANDOVER.md`.
+- The Release run [46843120489](https://github.com/maneeshkhandavalli/orvex/actions/runs/46843120489) succeeded: build, attest and draft. The draft is a pre-release with three files.
+
+  | File | SHA-256 |
+  | --- | --- |
+  | `Orvex_0.1.0_x64-setup.exe` | `21f525bf24cd47fd1a7709c5bc81c05945ccc85ce5c625e3f07c994cc80fc798` |
+  | `Orvex_0.1.0_x64_en-US.msi` | `59d7ab6ccefde3b5ee2e5d25551fc94100b38dc118c635c68b17f83289879385` |
+  | `SHA256SUMS.txt` | — |
+- Verified from a fresh download of the draft:
   - `sha256sum -c SHA256SUMS.txt` passes;
-  - `gh attestation verify <file> -R maneeshkhandavalli/orvex --source-ref refs/tags/v0.1.0` exits 0 for both installers.
-- A local `npm run tauri build` from that commit is installed at `%LOCALAPPDATA%\Orvex`. It was installed at 2026-12-01 22:18 IST and runs with `--background` from the HKCU Run key.
-- Tests run on that installed build (Orvex History, 22:21–22:24 IST):
+  - `gh attestation verify` exits 0 for both installers, with `--source-ref refs/tags/v0.1.0` and with `--signer-workflow .../release.yml` (the README command).
+- A local build of `7684ba3` (`cargo clean -p orvex --release && npm run tauri build`) was silently installed (`/S`) over the old copy at 2026-12-02 14:07 IST.
+  - It launched with `--background`.
+  - The HKCU Run entry and the Start-menu shortcut are intact.
+  - The launch scan completed: 157 items, 1 low-risk (Orvex's own unsigned exe).
+- Earlier tests on the pre-fix build (2026-12-01 22:21–22:24 IST):
   - a downloaded signed `invoice.pdf.exe` was rated High and alerted;
   - a signed `setup.exe` came back with no risk indicators.
-- **Not yet verified on the final build:** that a reboot no longer produces the four "New startup item: *_d1050" alerts. The last boot (2026-12-01 15:03 IST) ran an older build.
+- **Not yet verified on the shipping build:** that a reboot no longer produces the four "New startup item: *_d1050" alerts. The last boot (2026-12-01 15:03 IST) ran an older build.
 
 ## Found this session
 
-**A clean summary contradicted its own indicators** (fixed on branch `fix/clean-summary-minor-indicators`, not pushed).
+**A clean summary contradicted its own indicators** (fixed in #8; included in v0.1.0).
 
 - A score of 0–14 is Clean, and every Clean result said "No risk indicators were found…", even when the list below it held positive-weight indicators.
 - Real case: History event 27 says "Inspected orvex-test-receipt.pdf.exe: no risk indicators". The file had already been quarantined, so `missing_report` scored it +10 ("Points to a file that doesn't exist") and the summary called that clean.
 - The same wording reached Startup (orphaned entries), Downloads (internet-marked zips at +3), History and notifications.
 - The fix is in `risk::assess`: a Clean result with positive-weight indicators now says "Only minor risk indicators: <titles>. That is not a guarantee the item is harmless." The level label and the zero-indicator wording are unchanged.
-- One new unit test; 37 tests pass and clippy is clean.
 
 ## What is left (in priority order)
 
-1. **Decide on the fix branch.**
-   - Option A, ship it in v0.1.0: PR → merge. Then delete the draft release and the tag (`git push --delete origin v0.1.0`), rebuild and smoke-test, and re-tag (`docs/RELEASING.md` steps 4–7).
-   - Option B: ship v0.1.0 as is and put the fix in v0.1.1.
-2. **Reboot test** on the build that will ship: check the icon in Start, the taskbar and the tray, that start-at-sign-in still works, and that no per-user service alerts appear.
-3. **Publish the draft** (`RELEASING.md` step 7). This makes it public; it is the maintainer's decision.
-4. **Repository hardening** recommended in `RELEASING.md`: a tag ruleset restricting who can create or delete `v*` tags, and immutable releases.
-5. **Code signing:** apply to SignPath Foundation, or check Azure Trusted Signing. Until then SmartScreen warns, and Orvex lists its own exe as LOW ("unsigned").
-6. **Features after the release:**
+1. **Reboot test** on the installed build: check the icon in Start, the taskbar and the tray, that start-at-sign-in still works, and that History shows no per-user service alerts (`CDPUserSvc_*`, `WpnUserService_*`, `cbdhsvc_*`, `webthreatdefusersvc_*`).
+2. **Publish the draft** (`RELEASING.md` step 7). This makes it public; it is the maintainer's decision.
+3. **Repository hardening** recommended in `RELEASING.md`: a tag ruleset restricting who can create or delete `v*` tags, and immutable releases.
+4. **Code signing:** apply to SignPath Foundation, or check Azure Trusted Signing. Until then SmartScreen warns, and Orvex lists its own exe as LOW ("unsigned").
+5. **Features after the release:**
    - Browser extension audit and cookie/session-store access detection.
    - Archive inspection.
    - Opt-in hash reputation.
