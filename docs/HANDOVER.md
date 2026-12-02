@@ -4,11 +4,15 @@ _Last updated: 2026-12-02, end of session 3._
 
 ## TL;DR
 
-v0.1.0 is a verified **draft pre-release** on GitHub, re-tagged to include the clean-summary fix (#8). Nothing is public yet. Before publishing, one check is left: the reboot test on this build (below). After that, publishing is the maintainer's call.
+**v0.1.0 is public**, published as a pre-release on 2026-12-02: https://github.com/maneeshkhandavalli/orvex/releases/tag/v0.1.0
+
+- The maintainer installed it on a second machine (a friend's laptop) and it works.
+- The goal now is to collect feedback, fix what comes in as v0.1.x, and improve the app.
+- One check is still open: the maintainer's own reboot test (below).
 
 ## State of the release
 
-- `main` holds PRs #1–#9, and CI and CodeQL are green.
+- `main` holds PRs #1–#11, and CI and CodeQL are green.
   - #1 is the terminal UI, CI/release workflows and startup fixes.
   - #2 rebuilds the exe icon resource when the icons change.
   - #3 adds the calm Overview with an attention queue, and the Paper theme.
@@ -16,26 +20,26 @@ v0.1.0 is a verified **draft pre-release** on GitHub, re-tagged to include the c
   - #5 and #7 are the release notes.
   - #6 stops a valid signature from discounting a disguised name.
   - #8 makes Clean summaries name their minor indicators.
-  - #9 is the handover.
-- On 2026-12-02 the first v0.1.0 tag (`4ebe3e6`) and its draft were deleted. `v0.1.0` was re-tagged at `179c6b1`; the only change since #8 (`7684ba3`) is `docs/HANDOVER.md`.
-- The Release run [46843120489](https://github.com/maneeshkhandavalli/orvex/actions/runs/46843120489) succeeded: build, attest and draft. The draft is a pre-release with three files.
+  - #9 and #10 are the handover.
+  - #11 fixes a broken string continuation and applies rustfmt.
+- **Tag `v0.1.0` is at `179c6b1`**, which includes #8. The first tag (`4ebe3e6`) and its draft were deleted and re-created on 2026-12-02. #10 and #11 came after the tag, so they ship in the next release.
+- The Release run [46843120489](https://github.com/maneeshkhandavalli/orvex/actions/runs/46843120489) succeeded: build, attest and draft. The release was published at 2026-12-02 09:18 UTC with three files.
 
   | File | SHA-256 |
   | --- | --- |
   | `Orvex_0.1.0_x64-setup.exe` | `21f525bf24cd47fd1a7709c5bc81c05945ccc85ce5c625e3f07c994cc80fc798` |
   | `Orvex_0.1.0_x64_en-US.msi` | `59d7ab6ccefde3b5ee2e5d25551fc94100b38dc118c635c68b17f83289879385` |
   | `SHA256SUMS.txt` | — |
-- Verified from a fresh download of the draft:
+- Verified after publishing:
+  - the release page and all three files download without signing in (HTTP 200);
   - `sha256sum -c SHA256SUMS.txt` passes;
   - `gh attestation verify` exits 0 for both installers, with `--source-ref refs/tags/v0.1.0` and with `--signer-workflow .../release.yml` (the README command).
-- A local build of `7684ba3` (`cargo clean -p orvex --release && npm run tauri build`) was silently installed (`/S`) over the old copy at 2026-12-02 14:07 IST.
+- The README's download links point to `/releases`, which lists pre-releases. Don't switch them to `/releases/latest`: that skips pre-releases and would 404 while every release is 0.x.
+- On this PC, a local build of `7684ba3` was silently installed (`/S`) over the old copy at 2026-12-02 14:07 IST.
   - It launched with `--background`.
   - The HKCU Run entry and the Start-menu shortcut are intact.
   - The launch scan completed: 157 items, 1 low-risk (Orvex's own unsigned exe).
-- Earlier tests on the pre-fix build (2026-12-01 22:21–22:24 IST):
-  - a downloaded signed `invoice.pdf.exe` was rated High and alerted;
-  - a signed `setup.exe` came back with no risk indicators.
-- **Not yet verified on the shipping build:** that a reboot no longer produces the four "New startup item: *_d1050" alerts. The last boot (2026-12-01 15:03 IST) ran an older build.
+- **Not yet verified on the shipping build:** that a reboot no longer produces the four "New startup item: *_d1050" alerts. The last boot (2026-12-01 15:03 IST) ran an older build. The maintainer will reboot and check History.
 
 ## Found this session
 
@@ -48,11 +52,17 @@ v0.1.0 is a verified **draft pre-release** on GitHub, re-tagged to include the c
 
 ## What is left (in priority order)
 
-1. **Reboot test** on the installed build: check the icon in Start, the taskbar and the tray, that start-at-sign-in still works, and that History shows no per-user service alerts (`CDPUserSvc_*`, `WpnUserService_*`, `cbdhsvc_*`, `webthreatdefusersvc_*`).
-2. **Publish the draft** (`RELEASING.md` step 7). This makes it public; it is the maintainer's decision.
-3. **Repository hardening** recommended in `RELEASING.md`: a tag ruleset restricting who can create or delete `v*` tags, and immutable releases.
-4. **Code signing:** apply to SignPath Foundation, or check Azure Trusted Signing. Until then SmartScreen warns, and Orvex lists its own exe as LOW ("unsigned").
-5. **Features after the release:**
+1. **Reboot test** on this PC.
+   - Check that Orvex starts at sign-in, and that the icon shows in Start, the taskbar and the tray.
+   - Check that History shows no per-user service alerts (`CDPUserSvc_*`, `WpnUserService_*`, `cbdhsvc_*`, `webthreatdefusersvc_*`).
+   - If they appear, fix it in v0.1.1. The relevant code is `collect_services` / `user_service_template` in `platform/windows/startup.rs`.
+2. **Feedback channels:**
+   - add issue templates for a bug report and a false positive, asking for the Orvex version, the Windows version, the item's score and indicators, and the source (download, startup or process);
+   - consider turning on Discussions. Issues are already enabled.
+3. **Triage incoming issues** and ship fixes as v0.1.x, following `docs/RELEASING.md` (bump → notes → PR → local build → tag → review draft → publish).
+4. **Repository hardening** recommended in `RELEASING.md` (more important now that the release is public): a tag ruleset restricting who can create or delete `v*` tags, and immutable releases.
+5. **Code signing:** apply to SignPath Foundation, or check Azure Trusted Signing. Until then SmartScreen warns, and Orvex lists its own exe as LOW ("unsigned").
+6. **Features:**
    - Browser extension audit and cookie/session-store access detection.
    - Archive inspection.
    - Opt-in hash reputation.
