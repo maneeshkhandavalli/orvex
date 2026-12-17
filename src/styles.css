@@ -247,7 +247,7 @@ kbd {
 
 .app {
   display: grid;
-  grid-template-rows: 36px minmax(0, 1fr) 26px;
+  grid-template-rows: 36px auto minmax(0, 1fr) 26px;
   height: 100%;
   background:
     radial-gradient(1200px 380px at 50% -160px, var(--glow), transparent 70%),
@@ -2069,4 +2069,38 @@ h1 {
   .logo-cursor {
     animation: none !important;
   }
+}
+
+/* ---- Update banner ------------------------------------------------------ */
+
+.update-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--ink-1);
+  font-size: 12px;
+}
+.update-bar strong {
+  margin-right: 8px;
+  color: var(--nominal);
+  font-weight: 600;
+}
+.update-error {
+  color: var(--lv-high);
+}
+.update-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin-top: 10px;
+}
+.update-status:empty {
+  display: none;
+}
+.update-status p {
+  margin: 0;
 }

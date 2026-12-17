@@ -1,7 +1,9 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import { getVersion } from "@tauri-apps/api/app";
 import { getTheme, setTheme, type Theme } from "../theme";
 import { api, errorText, type Settings as S, type SettingsView } from "../api";
 import { ErrorBox, PageHeader, Pane, PathText, Spinner, useAsync, useToast } from "../components";
+import { InstallControls, type useUpdate } from "../updates";
 
 const toggles: { key: keyof S; title: string; body: string }[] = [
   {
@@ -29,6 +31,11 @@ const toggles: { key: keyof S; title: string; body: string }[] = [
     key: "close_to_tray",
     title: "Keep running in the tray when closed",
     body: "Closing the window keeps monitoring active. Quit from the tray icon.",
+  },
+  {
+    key: "check_updates",
+    title: "Check for updates automatically",
+    body: "Asks GitHub for a newer published release shortly after start-up and once a day. This is the only time Orvex goes online.",
   },
 ];
 
@@ -79,9 +86,13 @@ function Setting({ name, title, body, children }: { name: string; title: string;
   );
 }
 
-export default function Settings({ onSaved }: { onSaved?: () => void }) {
+export default function Settings({ onSaved, update }: { onSaved?: () => void; update: ReturnType<typeof useUpdate> }) {
   const toast = useToast();
   const s = useAsync(api.settings);
+  const [version, setVersion] = useState("");
+  useEffect(() => {
+    getVersion().then(setVersion).catch(() => {});
+  }, []);
 
   const save = async (next: SettingsView, launchAtLogin?: boolean) => {
     const { launch_at_login: _l, data_dir: _d, ...settings } = next;
@@ -100,7 +111,7 @@ export default function Settings({ onSaved }: { onSaved?: () => void }) {
 
   return (
     <div className="page narrow">
-      <PageHeader title="settings" path="~/config" cmd="config edit" subtitle="Everything Orvex does runs locally. No data leaves this device." />
+      <PageHeader title="settings" path="~/config" cmd="config edit" subtitle="Everything Orvex checks runs locally. Only the update check goes online, and it sends nothing about this device." />
       <Pane title="orvex.conf">
         <div className="settings">
           <Setting
@@ -115,6 +126,26 @@ export default function Settings({ onSaved }: { onSaved?: () => void }) {
               <Toggle label={t.title} checked={data[t.key]} onChange={(v) => save({ ...data, [t.key]: v })} />
             </Setting>
           ))}
+        </div>
+      </Pane>
+
+      <Pane title="updates" className="spaced">
+        <div className="settings">
+          <Setting
+            name="version"
+            title={version ? `Orvex v${version}` : "Orvex"}
+            body="Updates come from Orvex's published GitHub releases. Each one is signed, and Orvex refuses any download whose signature doesn't match."
+          >
+            <button className="btn small" onClick={update.check} disabled={update.phase === "checking" || update.phase === "installing"}>
+              {update.phase === "checking" ? "checking…" : "check now"}
+            </button>
+          </Setting>
+        </div>
+        <div className="update-status" role="status">
+          {update.phase === "current" && !update.info && <p className="muted small">You have the latest version.</p>}
+          {update.phase === "error" && !update.info && <p className="update-error small">{update.error}</p>}
+          {update.info && <p className="small">Version {update.info.version} is available.</p>}
+          <InstallControls u={update} />
         </div>
       </Pane>
 

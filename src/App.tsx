@@ -19,6 +19,7 @@ import "@fontsource/ibm-plex-mono/400-italic.css";
 import "@fontsource/ibm-plex-mono/500.css";
 import "@fontsource/ibm-plex-mono/600.css";
 import "./styles.css";
+import { UpdateBar, useUpdate } from "./updates";
 
 export type Page =
   | "overview"
@@ -156,6 +157,7 @@ function Shell() {
   const [pendingScan, setPendingScan] = useState(false);
   const [inspectPath, setInspectPath] = useState<string | null>(null);
   const toast = useToast();
+  const update = useUpdate();
 
   const refreshMonitors = useCallback(() => {
     api.monitorStatus().then(setMonitors).catch(() => {});
@@ -288,7 +290,7 @@ function Shell() {
       case "history":
         return <History />;
       case "settings":
-        return <Settings onSaved={refreshMonitors} />;
+        return <Settings onSaved={refreshMonitors} update={update} />;
     }
   })();
 
@@ -331,6 +333,8 @@ function Shell() {
           <Kbd>ctrl k</Kbd>
         </button>
       </nav>
+
+      <UpdateBar u={update} />
 
       <main id="main" className="content" key={page}>
         {content}

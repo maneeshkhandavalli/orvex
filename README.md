@@ -48,6 +48,8 @@ Closing the window doesn't quit Orvex. It keeps monitoring from the system tray 
 - To keep it visible on Windows 11: **Settings → Personalization → Taskbar → Other system tray icons**, then turn on **Orvex**. You can also drag the icon from the hidden-icons menu onto the taskbar.
 - When Orvex starts with Windows, it starts hidden in the tray and runs its startup check there.
 
+**Updating:** from v0.2.0, Orvex updates itself. When a new version is published, a bar at the top of the window offers **install and restart**, and **Settings → updates → check now** looks straight away. Every update is signature-checked before it runs. v0.1.0 has no updater, so download v0.2.0 once by hand.
+
 **Uninstall:** Windows **Settings → Apps → Installed apps → Orvex → Uninstall**. Your history, quarantine and trust list stay in `%LOCALAPPDATA%\io.github.maneeshkhandavalli.orvex`. Restore anything you need from quarantine first, then delete that folder to remove them.
 
 ## Verify your download
@@ -102,7 +104,7 @@ Every verdict is a **0–100 score built from individual indicators**, each with
 
 ## Privacy
 
-All analysis happens locally. Orvex makes no network requests, has no telemetry and no cloud lookups. Revocation checks use only the local certificate cache. Your history, quarantine and trust list live in `%LOCALAPPDATA%\io.github.maneeshkhandavalli.orvex`.
+All analysis happens locally. Orvex has no telemetry and no cloud lookups. Its only network request is the update check: shortly after start-up and once a day it asks GitHub's public API for the newest published Orvex release, sending nothing about your device. Turn it off in **Settings → Check for updates automatically**. Updates are installed only when you click **install and restart**, and only if their signature matches the key built into Orvex. Revocation checks use only the local certificate cache. Your history, quarantine and trust list live in `%LOCALAPPDATA%\io.github.maneeshkhandavalli.orvex`.
 
 ## Architecture
 

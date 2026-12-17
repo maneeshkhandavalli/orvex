@@ -45,3 +45,7 @@ dist-ssr
 
 # Local knowledge graph (contains machine-specific paths and caches)
 graphify-out/
+
+# Local research notes and reports
+/research_notes/
+/reports/

@@ -20,6 +20,8 @@ pub struct Settings {
     pub notifications: bool,
     /// Keep running in the tray when the window is closed.
     pub close_to_tray: bool,
+    /// Check GitHub for a newer published release at launch and daily.
+    pub check_updates: bool,
 }
 
 impl Default for Settings {
@@ -31,6 +33,7 @@ impl Default for Settings {
             monitor_startup: true,
             notifications: true,
             close_to_tray: true,
+            check_updates: true,
         }
     }
 }
