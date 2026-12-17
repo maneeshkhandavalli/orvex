@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use notify::{RecursiveMode, Watcher};
 use orvex_core::heuristics;
-use orvex_core::model::{FileReport, RiskLevel};
+use orvex_core::model::RiskLevel;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_notification::NotificationExt;
@@ -34,8 +34,21 @@ pub struct Alert {
     pub category: &'static str,
 }
 
+/// Findings below this level stay inside Orvex (its toast and History) and
+/// don't raise a Windows notification, so routine scans stay quiet.
+const NOTIFY_AT: RiskLevel = RiskLevel::Medium;
+
+/// Show a finding in the app, and as a Windows notification only if it is
+/// suspicious or worse.
 pub fn alert(app: &AppHandle, a: Alert) {
     let _ = app.emit("orvex://alert", a.clone());
+    if a.level >= NOTIFY_AT {
+        desktop_notification(app, &a);
+    }
+}
+
+/// Raise a Windows notification if the user has them turned on.
+fn desktop_notification(app: &AppHandle, a: &Alert) {
     let notify = app
         .state::<AppState>()
         .settings
@@ -89,19 +102,20 @@ pub fn spawn_startup_scan(app: AppHandle, announce: bool) {
                         },
                     );
                 } else if announce {
-                    alert(
-                        &app,
-                        Alert {
-                            title: "Startup check complete".into(),
-                            body: format!(
-                                "Checked {} startup items. No high-risk items found.",
-                                summary.total
-                            ),
-                            level: RiskLevel::Clean,
-                            path: None,
-                            category: "startup",
-                        },
-                    );
+                    // The user asked for this check from the tray, so answer
+                    // them even though nothing was found.
+                    let a = Alert {
+                        title: "Startup check complete".into(),
+                        body: format!(
+                            "Checked {} startup items. No high-risk items found.",
+                            summary.total
+                        ),
+                        level: RiskLevel::Clean,
+                        path: None,
+                        category: "startup",
+                    };
+                    let _ = app.emit("orvex://alert", a.clone());
+                    desktop_notification(&app, &a);
                 }
             }
             Err(e) => log::error!("startup scan failed: {e}"),
@@ -271,6 +285,8 @@ fn handle_download(app: &AppHandle, path: PathBuf) {
     };
     let _ = app.emit("orvex://download", &report);
     let level = report.assessment.level;
+    // Downloads with nothing worse than low-risk indicators are listed on the
+    // Downloads page and in History, without an alert.
     if level >= RiskLevel::Medium {
         alert(
             app,
@@ -285,21 +301,5 @@ fn handle_download(app: &AppHandle, path: PathBuf) {
                 category: "download",
             },
         );
-    } else if is_program(&report) {
-        alert(
-            app,
-            Alert {
-                title: format!("New program downloaded: {}", report.file_name),
-                body: report.assessment.summary.clone(),
-                level,
-                path: Some(report.path.clone()),
-                category: "download",
-            },
-        );
     }
-}
-
-fn is_program(r: &FileReport) -> bool {
-    use orvex_core::model::FileType::*;
-    matches!(r.file_type, Executable | Installer | Script)
 }

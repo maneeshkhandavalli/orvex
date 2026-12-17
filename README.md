@@ -93,6 +93,7 @@ gh attestation verify .\Orvex_0.1.0_x64-setup.exe `
 | --- | --- |
 | **Startup security** | Registry Run/RunOnce keys (HKCU, HKLM, WOW64), Startup folders (including `.lnk` targets), scheduled tasks, auto-start services (including svchost `ServiceDll`s), Winlogon Shell/Userinit tampering, and Image File Execution Options hijacks. Runs on every launch. |
 | **Downloaded apps** | Watches your Downloads folder and inspects new programs, installers, scripts, shortcuts and archives once they finish downloading, before you open them. |
+| **Antivirus second opinion** | Programs, installers, scripts, shortcuts and archives are also handed to the antivirus registered with Windows (usually Microsoft Defender) through the Antimalware Scan Interface (AMSI). A detection makes the verdict High or Critical, and a trust decision never hides it. "Not recognised" is shown but earns no trust. |
 | **Application trust** | Authenticode signatures (embedded **and** Windows catalog), signer names, MSIX package signatures, tampered signatures, Mark-of-the-Web origin, disguised extensions (`invoice.pdf.exe`, RTL-override), system-binary masquerading (`svchost.exe` in AppData), packers/high-entropy code, risky locations, cracked-software naming, and suspicious command lines (encoded PowerShell, `certutil`/`mshta`/`regsvr32` abuse…). |
 | **Live monitoring** | New-process watcher with alerts for high-risk programs, Office-spawns-shell detection, new/modified startup entries compared against a baseline, and a TCP connection table mapped to processes. |
 | **Threat response** | Quarantine (moved and encoded so it can't run; restore keeps the download mark), terminate process (refuses critical Windows processes), disable/re-enable startup items with backups, and a per-hash trust/block list. |
@@ -102,7 +103,7 @@ Every verdict is a **0–100 score built from individual indicators**, each with
 
 ## Privacy
 
-All analysis happens locally. Orvex makes no network requests, has no telemetry and no cloud lookups. Revocation checks use only the local certificate cache. Your history, quarantine and trust list live in `%LOCALAPPDATA%\io.github.maneeshkhandavalli.orvex`.
+All analysis happens locally. Orvex makes no network requests, has no telemetry and no cloud lookups. The antivirus that Orvex asks for a second opinion follows its own settings: Microsoft Defender may consult its cloud protection if you have it turned on. Revocation checks use only the local certificate cache. Your history, quarantine and trust list live in `%LOCALAPPDATA%\io.github.maneeshkhandavalli.orvex`.
 
 ## Architecture
 
