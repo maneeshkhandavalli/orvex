@@ -16,6 +16,11 @@ repository.workspace = true
 name = "orvex_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+[features]
+# Only for testing the updater locally against a plain-HTTP manifest; never
+# enabled in releases. See docs/RELEASING.md.
+update-test = []
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
@@ -28,10 +33,14 @@ tauri-plugin-notification = "2.8.1"
 tauri-plugin-dialog = "2.9.0"
 notify = "9.0.0"
 log = "0.4.35"
+# Same versions the updater plugin already uses; only for finding the release manifest.
+reqwest = { version = "0.13", default-features = false, features = ["json"] }
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-autostart = "2.7.0"
 tauri-plugin-single-instance = "2.5.5"
+tauri-plugin-updater = "2.14.1"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

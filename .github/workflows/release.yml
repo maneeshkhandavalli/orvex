@@ -4,8 +4,9 @@ name: Release
 # them with SHA-256 checksums to a DRAFT GitHub release. Nothing is published
 # until a maintainer reviews the draft and clicks "Publish". See docs/RELEASING.md.
 #
-#   v* tag push        build -> attest -> draft release
-#   PR / manual run    build -> attest -> verify   (dry run: no release, no tag)
+#   v* tag push        build -> attest + sign update -> draft release
+#   manual run         build -> attest + sign update -> verify   (dry run: no release)
+#   PR                 build -> attest -> verify                 (no signing secret)
 #
 # Security model:
 # - Repository policy: only GitHub-owned actions, each pinned to a full,
@@ -13,6 +14,8 @@ name: Release
 # - Least privilege per job. The build job runs third-party code (npm, crates)
 #   and gets read-only access. Signing (id-token, attestations) and release
 #   writing (contents: write) happen in separate jobs that run no build tools.
+# - The in-app updater key (secret TAURI_SIGNING_PRIVATE_KEY) is only exposed
+#   to the sign-update job, which installs nothing but the pinned Tauri CLI.
 
 on:
   push:
@@ -153,9 +156,94 @@ jobs:
               --source-ref "$GITHUB_REF"
           done
 
+  sign-update:
+    name: Sign installers for in-app updates
+    needs: build
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: /package-lock.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: orvex-installers
+          path: out
+
+      - name: Re-check checksums before signing
+        working-directory: out
+        run: sha256sum -c SHA256SUMS.txt
+
+      # Only the Tauri CLI, at the exact version in package-lock.json, in an
+      # empty folder: none of the app's other dependencies run here.
+      - name: Install the Tauri CLI
+        run: |
+          v=$(jq -r '.packages["node_modules/@tauri-apps/cli"].version' package-lock.json)
+          echo "Tauri CLI $v"
+          mkdir -p "$RUNNER_TEMP/signer"
+          cd "$RUNNER_TEMP/signer"
+          npm init -y > /dev/null
+          npm install --ignore-scripts --no-audit --no-fund "@tauri-apps/cli@$v"
+
+      # --app-version binds each signature to this version, so an older
+      # signed installer can't be passed off as a newer one (the app sets
+      # requireSignedVersion).
+      - name: Sign installers
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            echo "::error::Secret TAURI_SIGNING_PRIVATE_KEY is not set. See docs/RELEASING.md."
+            exit 1
+          fi
+          tauri="$RUNNER_TEMP/signer/node_modules/.bin/tauri"
+          for f in out/*.exe out/*.msi; do
+            "$tauri" signer sign --app-version "$VERSION" "$f"
+          done
+          ls -l out
+
+      # The manifest the app reads: version, notes, and per-installer URL and
+      # signature. The app keeps NSIS installs on NSIS and MSI installs on MSI.
+      - name: Write update manifest
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          exe=$(basename out/*.exe); msi=$(basename out/*.msi)
+          base="https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION"
+          notes="See https://github.com/$GITHUB_REPOSITORY/releases/tag/v$VERSION"
+          jq -n \
+            --arg version "$VERSION" \
+            --arg notes "$notes" \
+            --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --arg exe_url "$base/$exe" --rawfile exe_sig "out/$exe.sig" \
+            --arg msi_url "$base/$msi" --rawfile msi_sig "out/$msi.sig" \
+            '{version: $version, notes: $notes, pub_date: $date, platforms: {
+                "windows-x86_64-nsis": {url: $exe_url, signature: ($exe_sig | rtrimstr("\n"))},
+                "windows-x86_64-msi":  {url: $msi_url, signature: ($msi_sig | rtrimstr("\n"))},
+                "windows-x86_64":      {url: $exe_url, signature: ($exe_sig | rtrimstr("\n"))}}}' \
+            > out/latest.json
+          cat out/latest.json
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: orvex-update
+          path: |
+            out/*.sig
+            out/latest.json
+          if-no-files-found: error
+          retention-days: 14
+
   release:
     name: Create draft release
-    needs: [build, attest]
+    needs: [build, attest, sign-update]
     if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -170,6 +258,11 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: orvex-installers
+          path: out
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: orvex-update
           path: out
 
       - name: Re-check checksums
@@ -202,4 +295,4 @@ jobs:
                 --title "Orvex $TAG" --notes-file notes.md)
           # 0.x versions and suffixed tags (v1.0.0-rc.1) are pre-releases.
           if [[ "$TAG" == v0.* || "$TAG" == *-* ]]; then args+=(--prerelease); fi
-          gh "${args[@]}" out/*.exe out/*.msi out/SHA256SUMS.txt
+          gh "${args[@]}" out/*.exe out/*.msi out/SHA256SUMS.txt out/*.sig out/latest.json

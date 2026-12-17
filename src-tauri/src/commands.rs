@@ -273,3 +273,20 @@ pub fn get_monitor_status(state: State<'_, AppState>) -> MonitorStatus {
         scan_running: monitor::SCAN_RUNNING.load(Ordering::SeqCst),
     }
 }
+
+#[tauri::command]
+pub async fn check_for_updates(
+    app: AppHandle,
+) -> Result<Option<crate::updates::UpdateInfo>, String> {
+    crate::updates::check(&app).await
+}
+
+#[tauri::command]
+pub fn get_pending_update(app: AppHandle) -> Option<crate::updates::UpdateInfo> {
+    crate::updates::pending(&app)
+}
+
+#[tauri::command]
+pub async fn install_update(app: AppHandle) -> Result<(), String> {
+    crate::updates::install(&app).await
+}

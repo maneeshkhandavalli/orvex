@@ -4,6 +4,7 @@
 mod commands;
 mod monitor;
 mod settings;
+mod updates;
 
 use std::sync::Arc;
 
@@ -78,7 +79,9 @@ pub fn run() {
             .plugin(tauri_plugin_autostart::init(
                 tauri_plugin_autostart::MacosLauncher::LaunchAgent,
                 Some(vec![BACKGROUND_ARG]),
-            ));
+            ))
+            .plugin(tauri_plugin_updater::Builder::new().build())
+            .manage(updates::PendingUpdate::default());
     }
 
     builder
@@ -97,6 +100,8 @@ pub fn run() {
             }
 
             monitor::start(app.handle().clone());
+            #[cfg(desktop)]
+            updates::spawn_background_checks(app.handle().clone());
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -133,6 +138,9 @@ pub fn run() {
             commands::update_settings,
             commands::reveal_in_folder,
             commands::get_monitor_status,
+            commands::check_for_updates,
+            commands::get_pending_update,
+            commands::install_update,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Orvex");

@@ -218,6 +218,19 @@ export interface Settings {
   monitor_startup: boolean;
   notifications: boolean;
   close_to_tray: boolean;
+  check_updates: boolean;
+}
+
+export interface UpdateInfo {
+  version: string;
+  current_version: string;
+  notes: string | null;
+  date: string | null;
+}
+
+export interface UpdateProgress {
+  downloaded: number;
+  total: number | null;
 }
 
 export interface SettingsView extends Settings {
@@ -244,6 +257,9 @@ export interface Alert {
 
 export const api = {
   overview: () => invoke<Overview>("get_overview"),
+  checkForUpdates: () => invoke<UpdateInfo | null>("check_for_updates"),
+  pendingUpdate: () => invoke<UpdateInfo | null>("get_pending_update"),
+  installUpdate: () => invoke<void>("install_update"),
   startupScan: () => invoke<{ entries: AssessedStartupEntry[]; summary: StartupScanSummary }>("run_startup_scan"),
   startupResults: () =>
     invoke<{ entries: AssessedStartupEntry[]; summary: StartupScanSummary }>("get_startup_results"),
