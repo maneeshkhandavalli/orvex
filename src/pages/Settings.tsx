@@ -24,7 +24,7 @@ const toggles: { key: keyof S; title: string; body: string }[] = [
     title: "Alert on new startup items",
     body: "Notices when something adds itself to startup, a common sign of malware persistence.",
   },
-  { key: "notifications", title: "Desktop notifications", body: "Show Windows notifications for alerts." },
+  { key: "notifications", title: "Desktop notifications", body: "Show a Windows notification when Orvex finds something suspicious or worse. Routine scans stay quiet and are listed in History." },
   {
     key: "close_to_tray",
     title: "Keep running in the tray when closed",

@@ -308,9 +308,11 @@ impl Inspector {
     fn apply_rules(&self, mut r: FileReport) -> FileReport {
         let Some(hash) = &r.sha256 else { return r };
         match self.rules.read().unwrap().get(hash) {
-            Some(TrustDecision::Trusted) => {
+            // A trust decision never hides an antivirus detection.
+            Some(TrustDecision::Trusted) if !antivirus_detected(&r.assessment) => {
                 r.assessment = risk::trusted_override(r.assessment);
             }
+            Some(TrustDecision::Trusted) => {}
             Some(TrustDecision::Blocked) => {
                 let mut ind = r.assessment.indicators.clone();
                 ind.push(Indicator::new(
@@ -431,6 +433,50 @@ fn apply_deception_policy(indicators: &mut Vec<Indicator>, path: &str, zone: Opt
     }
 }
 
+/// Ask the antivirus only about files that can run or carry something that
+/// can. Windows' own catalog-signed files are skipped: there are many of them
+/// in a startup check and the antivirus already covers them.
+fn wants_antivirus_scan(file_type: FileType, signature: SignatureStatus) -> bool {
+    matches!(
+        file_type,
+        FileType::Executable
+            | FileType::Library
+            | FileType::Installer
+            | FileType::Script
+            | FileType::Shortcut
+            | FileType::Archive
+    ) && signature != SignatureStatus::CatalogSigned
+}
+
+const ANTIVIRUS_DETECTED: &str = "Your antivirus says this is malware";
+
+fn antivirus_detected(a: &crate::model::Assessment) -> bool {
+    a.indicators.iter().any(|i| i.title == ANTIVIRUS_DETECTED)
+}
+
+fn antivirus_indicator(verdict: platform::AvVerdict) -> Option<Indicator> {
+    match verdict {
+        platform::AvVerdict::Detected => Some(Indicator::new(
+            IndicatorKind::Reputation,
+            100,
+            ANTIVIRUS_DETECTED,
+            "Orvex asked the antivirus registered with Windows (usually Microsoft Defender) to scan this \
+             file, and it recognised it as malware. Don't open it. Quarantine it here, or remove it from \
+             Windows Security.",
+        )),
+        // Shown, but with no weight: "not recognised" is not evidence of safety.
+        platform::AvVerdict::NotDetected => Some(Indicator::new(
+            IndicatorKind::Reputation,
+            0,
+            "Your antivirus didn't recognise it as malware",
+            "Orvex asked the antivirus registered with Windows (usually Microsoft Defender) to scan this \
+             file, and it found no known malware. That doesn't prove the file is harmless: new malware \
+             often goes unrecognised for a while.",
+        )),
+        platform::AvVerdict::Unavailable => None,
+    }
+}
+
 /// Inspect a file without caching or trust rules.
 pub fn inspect_file(path: &Path) -> FileReport {
     let Ok(meta) = std::fs::metadata(path) else {
@@ -545,6 +591,12 @@ pub fn inspect_file(path: &Path) -> FileReport {
         ));
     }
 
+    if full && !data.is_empty() && wants_antivirus_scan(file_type, signature.status) {
+        indicators.extend(antivirus_indicator(platform::antivirus_scan(
+            &data, &path_str,
+        )));
+    }
+
     if sha256.is_none() {
         indicators.push(Indicator::new(
             IndicatorKind::Content,
@@ -575,6 +627,43 @@ pub fn inspect_file(path: &Path) -> FileReport {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn antivirus_detection_dominates_and_no_detection_adds_nothing() {
+        let hit = antivirus_indicator(platform::AvVerdict::Detected).unwrap();
+        let a = risk::assess(vec![
+            Indicator::new(IndicatorKind::Signature, -30, "signed", ""),
+            hit,
+        ]);
+        assert_eq!(a.level, RiskLevel::High);
+        assert!(antivirus_detected(&a));
+
+        let miss = antivirus_indicator(platform::AvVerdict::NotDetected).unwrap();
+        assert_eq!(miss.weight, 0);
+        assert!(antivirus_indicator(platform::AvVerdict::Unavailable).is_none());
+    }
+
+    #[test]
+    fn trust_never_hides_an_antivirus_detection() {
+        let dir = std::env::temp_dir().join(format!("orvex-av-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("note.txt");
+        std::fs::write(&p, "plain").unwrap();
+        let inspector = Inspector::new();
+        let mut r = inspector.inspect(&p);
+        let hash = r.sha256.clone().unwrap();
+        inspector.set_rules(HashMap::from([(hash, TrustDecision::Trusted)]));
+        assert_eq!(inspector.inspect(&p).assessment.level, RiskLevel::Trusted);
+
+        r.assessment = risk::assess(vec![
+            antivirus_indicator(platform::AvVerdict::Detected).unwrap(),
+        ]);
+        assert_eq!(
+            inspector.apply_rules(r).assessment.level,
+            RiskLevel::Critical
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn missing_file_is_flagged_but_low() {

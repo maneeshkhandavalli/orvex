@@ -19,8 +19,18 @@ pub struct RawConnection {
     pub pid: u32,
 }
 
+/// What the installed antivirus said about a buffer, via AMSI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AvVerdict {
+    Detected,
+    NotDetected,
+    /// No AMSI provider, or the scan failed.
+    Unavailable,
+}
+
 #[cfg(windows)]
 mod imp {
+    pub use super::windows::amsi::scan as antivirus_scan;
     pub use super::windows::network::connections;
     pub use super::windows::signature::verify as verify_signature;
     pub use super::windows::startup::{
@@ -32,13 +42,16 @@ mod imp {
 
 #[cfg(not(windows))]
 mod imp {
-    use super::RawConnection;
+    use super::{AvVerdict, RawConnection};
     use crate::error::Result;
     use crate::model::{OriginInfo, SignatureInfo, SignatureStatus, StartupEntry, StartupSource};
     use std::path::Path;
 
     pub fn connections() -> Vec<RawConnection> {
         Vec::new()
+    }
+    pub fn antivirus_scan(_: &[u8], _: &str) -> AvVerdict {
+        AvVerdict::Unavailable
     }
     pub fn verify_signature(_: &Path) -> SignatureInfo {
         SignatureInfo {
